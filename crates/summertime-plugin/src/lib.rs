@@ -1,5 +1,6 @@
 mod editor;
 pub mod params;
+pub mod telemetry;
 
 use std::sync::Arc;
 
@@ -11,11 +12,13 @@ use summertime_dsp::SummertimeDsp;
 
 use crate::editor::{SummertimeEditor, WINDOW_SIZE};
 use crate::params::SummertimeHostParams;
+use crate::telemetry::UiTelemetry;
 
 /// VST3 and CLAP plugin wrapper for `summertime`.
 pub struct SummertimePlugin {
     params: Arc<SummertimeHostParams>,
     dsp: SummertimeDsp,
+    telemetry: Arc<UiTelemetry>,
     editor_state: Arc<EguiEditorState>,
     repaint_notifier: RepaintNotifier,
 }
@@ -25,6 +28,7 @@ impl Default for SummertimePlugin {
         Self {
             params: Arc::new(SummertimeHostParams::default()),
             dsp: SummertimeDsp::new(),
+            telemetry: Arc::new(UiTelemetry::new()),
             editor_state: EguiEditorState::from_size(WINDOW_SIZE, 1.0),
             repaint_notifier: RepaintNotifier::new(),
         }
@@ -59,7 +63,7 @@ impl Plugin for SummertimePlugin {
             self.editor_state.clone(),
             self.repaint_notifier.clone(),
             EguiNiceSettings::new().with_tile("summertime"),
-            SummertimeEditor::new(self.params.clone()),
+            SummertimeEditor::new(self.params.clone(), self.telemetry.clone()),
         )
     }
 
@@ -95,7 +99,9 @@ impl Plugin for SummertimePlugin {
         }
         let (first, rest) = channels.split_at_mut(1);
         let dsp_params = self.params.to_dsp_params();
-        let _telemetry = self.dsp.process(first[0], rest[0], &dsp_params);
+        let telemetry = self.dsp.process(first[0], rest[0], &dsp_params);
+        self.telemetry
+            .record_block(telemetry.out_peak, telemetry.noise_activity);
         ProcessStatus::Normal
     }
 }
