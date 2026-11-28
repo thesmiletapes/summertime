@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/summertime-dsp",
     "crates/summertime-cli",
+    "crates/summertime-plugin",
+    "xtask",
 ]
 
 [workspace.package]
