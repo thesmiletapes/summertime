@@ -100,6 +100,91 @@ pub fn db_to_gain(db: f32) -> f32 {
     10.0_f32.powf(db * 0.05)
 }
 
+/// Fast C1-continuous Padé `tanh` approximation (clamped at `|x| >= 3.0`).
+#[inline(always)]
+pub(crate) fn fast_tanh(x: f32) -> f32 {
+    let xc = x.clamp(-3.0, 3.0);
+    let x2 = xc * xc;
+    xc * (27.0 + x2) / (27.0 + 9.0 * x2)
+}
+
+/// Fast 4-lane C1-continuous Padé `tanh` approximation (clamped at `|x| >= 3.0`).
+#[inline(always)]
+pub(crate) fn fast_tanh_4(x: [f32; 4]) -> [f32; 4] {
+    let x0 = x[0].clamp(-3.0, 3.0);
+    let x1 = x[1].clamp(-3.0, 3.0);
+    let x2 = x[2].clamp(-3.0, 3.0);
+    let x3 = x[3].clamp(-3.0, 3.0);
+    let s0 = x0 * x0;
+    let s1 = x1 * x1;
+    let s2 = x2 * x2;
+    let s3 = x3 * x3;
+    [
+        x0 * (27.0 + s0) / (27.0 + 9.0 * s0),
+        x1 * (27.0 + s1) / (27.0 + 9.0 * s1),
+        x2 * (27.0 + s2) / (27.0 + 9.0 * s2),
+        x3 * (27.0 + s3) / (27.0 + 9.0 * s3),
+    ]
+}
+
+/// Fast division-free `log2(x)` for positive finite `x > 0.0` (~0.00015 max error).
+#[inline(always)]
+pub(crate) fn fast_log2(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let exp = ((bits >> 23) as i32 - 127) as f32;
+    let m = f32::from_bits((bits & 0x007F_FFFF) | 0x3F80_0000);
+    let u = m - 1.0;
+    exp + u * (1.438_073 + u * (-0.674_767 + u * (0.317_001 - u * 0.080_307)))
+}
+
+/// Fast `2^x` for `x` in `[-126.0, 126.0]` (< 0.001 relative error, exact at integer powers).
+#[inline(always)]
+pub(crate) fn fast_exp2(x: f32) -> f32 {
+    let clamped = x.clamp(-126.0, 126.0);
+    let k_i = (clamped + 126.0) as i32 - 126;
+    let f = clamped - k_i as f32;
+    let poly = 1.0 + f * (0.695_146_1 + f * (0.227_564_4 + f * 0.077_289_5));
+    let pow2_k = f32::from_bits(((k_i + 127) as u32) << 23);
+    pow2_k * poly
+}
+
+/// Fast `2^x` for `x` in `[0.0, 16.0]` (< 0.001 relative error, exact at integer powers).
+#[inline(always)]
+pub(crate) fn fast_exp2_nonneg(x: f32) -> f32 {
+    let clamped = x.min(16.0);
+    let k_i = clamped as i32;
+    let f = clamped - k_i as f32;
+    let poly = 1.0 + f * (0.695_146_1 + f * (0.227_564_4 + f * 0.077_289_5));
+    let pow2_k = f32::from_bits(((k_i + 127) as u32) << 23);
+    pow2_k * poly
+}
+
+/// Fast `db_to_gain(db)` using `fast_exp2` (`log2(10) / 20`).
+#[inline(always)]
+pub(crate) fn fast_db_to_gain(db: f32) -> f32 {
+    fast_exp2(db * 0.166_096_4)
+}
+
+/// Fast sine approximation for normalized phase `p` in `[0.0, 1.0)` (max error ~0.0011).
+#[inline(always)]
+pub(crate) fn fast_sin_turns(p: f32) -> f32 {
+    let x = 2.0 * p - 1.0;
+    let y = -4.0 * x * (1.0 - x.abs());
+    y + 0.225 * (y * y.abs() - y)
+}
+
+/// Fast cosine approximation for normalized phase `p` in `[0.0, 1.0)`.
+#[inline(always)]
+pub(crate) fn fast_cos_turns(p: f32) -> f32 {
+    let p_shifted = p + 0.25;
+    let q = if p_shifted >= 1.0 {
+        p_shifted - 1.0
+    } else {
+        p_shifted
+    };
+    fast_sin_turns(q)
+}
+
 /// Soft protective ceiling above `0.0 dBFS` (`|x| <= 1.0` stays bit-exact).
 #[inline(always)]
 pub fn soft_limit(x: f32) -> f32 {
@@ -110,5 +195,5 @@ pub fn soft_limit(x: f32) -> f32 {
     }
     const KNEE_HEADROOM: f32 = 0.15;
     let excess = (abs_x - 1.0) / KNEE_HEADROOM;
-    x.signum() * (1.0 + KNEE_HEADROOM * excess.tanh())
+    x.signum() * (1.0 + KNEE_HEADROOM * fast_tanh(excess))
 }

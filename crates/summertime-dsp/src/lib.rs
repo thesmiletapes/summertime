@@ -190,6 +190,23 @@ impl ParamSmoothers {
         self.bypass_wet.set_target(if p.bypass { 0.0 } else { 1.0 });
     }
 
+    fn all_settled(&self) -> bool {
+        self.warmth.is_settled()
+            && self.warmth_mix.is_settled()
+            && self.dust.is_settled()
+            && self.dust_mix.is_settled()
+            && self.air.is_settled()
+            && self.air_mix.is_settled()
+            && self.wobble.is_settled()
+            && self.wobble_mix.is_settled()
+            && self.noise.is_settled()
+            && self.noise_mix.is_settled()
+            && self.bloom.is_settled()
+            && self.bloom_mix.is_settled()
+            && self.out_gain_db.is_settled()
+            && self.bypass_wet.is_settled()
+    }
+
     fn snap(&mut self, p: &SummertimeParams) {
         self.warmth.reset(p.warmth.clamp(0.0, 1.0));
         self.warmth_mix.reset(p.warmth_mix.clamp(0.0, 1.0));
@@ -284,6 +301,131 @@ impl SummertimeDsp {
         let _ftz_daz = FtzDazGuard::new();
         self.smoothers.set_targets(params);
 
+        if self.smoothers.all_settled() {
+            return self.process_settled(left, right, params);
+        }
+        self.process_unsettled(left, right, params)
+    }
+
+    fn process_settled(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        params: &SummertimeParams,
+    ) -> ProcessTelemetry {
+        const CHUNK: usize = 64;
+        let latency = self.wobble.latency_samples();
+        let w = self.smoothers.warmth.current();
+        let w_mix = self.smoothers.warmth_mix.current();
+        let d = self.smoothers.dust.current();
+        let d_mix = self.smoothers.dust_mix.current();
+        let a = self.smoothers.air.current();
+        let a_mix = self.smoothers.air_mix.current();
+        let wb = self.smoothers.wobble.current();
+        let wb_mix = self.smoothers.wobble_mix.current();
+        let n = self.smoothers.noise.current();
+        let n_mix = self.smoothers.noise_mix.current();
+        let bl = self.smoothers.bloom.current();
+        let bl_mix = self.smoothers.bloom_mix.current();
+        let out_db = self.smoothers.out_gain_db.current();
+        let bypass_wet = self.smoothers.bypass_wet.current();
+        let out_gain = if out_db == 0.0 {
+            1.0
+        } else {
+            db_to_gain(out_db)
+        };
+
+        let len = left.len().min(right.len());
+        let mut out_peak = 0.0_f32;
+        let mut noise_activity = 0.0_f32;
+        let mut in_buf = [[0.0_f32; 2]; CHUNK];
+        let mut wet_buf = [[0.0_f32; 2]; CHUNK];
+        let mut dry_buf = [[0.0_f32; 2]; CHUNK];
+
+        for start in (0..len).step_by(CHUNK) {
+            let count = (len - start).min(CHUNK);
+            if bypass_wet >= 1.0 {
+                for i in 0..count {
+                    let frame = [
+                        sanitize_audio(left[start + i]),
+                        sanitize_audio(right[start + i]),
+                    ];
+                    self.dry_delay.push(frame);
+                    in_buf[i] = frame;
+                    wet_buf[i] = frame;
+                }
+            } else {
+                for i in 0..count {
+                    let frame = [
+                        sanitize_audio(left[start + i]),
+                        sanitize_audio(right[start + i]),
+                    ];
+                    self.dry_delay.push(frame);
+                    dry_buf[i] = self.dry_delay.read_int(latency);
+                    in_buf[i] = frame;
+                    wet_buf[i] = frame;
+                }
+            }
+
+            let wet_slice = &mut wet_buf[..count];
+            self.warmth
+                .process_block(wet_slice, w, w_mix, params.warmth_mode);
+            self.dust
+                .process_block(wet_slice, d, d_mix, params.dust_mode);
+            self.air.process_block(wet_slice, a, a_mix, params.air_mode);
+            self.wobble
+                .process_block(wet_slice, wb, wb_mix, params.wobble_mode);
+            let chunk_noise =
+                self.noise
+                    .process_block(wet_slice, &in_buf[..count], n, n_mix, params.noise_mode);
+            noise_activity = noise_activity.max(chunk_noise * bypass_wet);
+            self.bloom
+                .process_block(wet_slice, bl, bl_mix, params.bloom_mode);
+
+            if bypass_wet >= 1.0 {
+                for i in 0..count {
+                    let out = [
+                        soft_limit(wet_buf[i][0] * out_gain),
+                        soft_limit(wet_buf[i][1] * out_gain),
+                    ];
+                    left[start + i] = out[0];
+                    right[start + i] = out[1];
+                    out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
+                }
+            } else if bypass_wet <= 0.0 {
+                for i in 0..count {
+                    let out = [soft_limit(dry_buf[i][0]), soft_limit(dry_buf[i][1])];
+                    left[start + i] = out[0];
+                    right[start + i] = out[1];
+                    out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
+                }
+            } else {
+                for i in 0..count {
+                    let g0 = wet_buf[i][0] * out_gain;
+                    let g1 = wet_buf[i][1] * out_gain;
+                    let b0 = dry_buf[i][0] + bypass_wet * (g0 - dry_buf[i][0]);
+                    let b1 = dry_buf[i][1] + bypass_wet * (g1 - dry_buf[i][1]);
+                    let out = [soft_limit(b0), soft_limit(b1)];
+                    left[start + i] = out[0];
+                    right[start + i] = out[1];
+                    out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
+                }
+            }
+        }
+
+        ProcessTelemetry {
+            out_peak,
+            noise_activity,
+        }
+    }
+
+    #[cold]
+    fn process_unsettled(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        params: &SummertimeParams,
+    ) -> ProcessTelemetry {
         let latency = self.wobble.latency_samples();
         let mut out_peak = 0.0_f32;
         let mut noise_activity = 0.0_f32;

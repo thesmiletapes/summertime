@@ -145,22 +145,47 @@ impl TptSvf {
         self.ic2eq = [0.0, 0.0];
     }
 
+    /// Flushes subnormal integrator states once per block.
+    #[inline]
+    pub(crate) fn flush_states(&mut self) {
+        self.ic1eq[0] = flush_subnormal(self.ic1eq[0]);
+        self.ic1eq[1] = flush_subnormal(self.ic1eq[1]);
+        self.ic2eq[0] = flush_subnormal(self.ic2eq[0]);
+        self.ic2eq[1] = flush_subnormal(self.ic2eq[1]);
+    }
+
     /// Processes a stereo frame using the given SVF coefficients.
     #[inline(always)]
     pub fn process(&mut self, input: [f32; 2], coeffs: SvfCoeffs) -> [f32; 2] {
         [
-            self.process_channel(0, input[0], coeffs),
-            self.process_channel(1, input[1], coeffs),
+            self.process_channel::<true>(0, input[0], coeffs),
+            self.process_channel::<true>(1, input[1], coeffs),
+        ]
+    }
+
+    /// Processes a stereo frame without per-sample subnormal flushing (for use under `FtzDazGuard`).
+    #[inline(always)]
+    pub(crate) fn process_no_flush(&mut self, input: [f32; 2], coeffs: SvfCoeffs) -> [f32; 2] {
+        [
+            self.process_channel::<false>(0, input[0], coeffs),
+            self.process_channel::<false>(1, input[1], coeffs),
         ]
     }
 
     #[inline(always)]
-    fn process_channel(&mut self, ch: usize, x: f32, c: SvfCoeffs) -> f32 {
+    fn process_channel<const FLUSH: bool>(&mut self, ch: usize, x: f32, c: SvfCoeffs) -> f32 {
         let v3 = x - self.ic2eq[ch];
         let v1 = c.a1 * self.ic1eq[ch] + c.a2 * v3;
         let v2 = self.ic2eq[ch] + c.a2 * self.ic1eq[ch] + c.a3 * v3;
-        self.ic1eq[ch] = flush_subnormal(2.0 * v1 - self.ic1eq[ch]);
-        self.ic2eq[ch] = flush_subnormal(2.0 * v2 - self.ic2eq[ch]);
+        let n1 = 2.0 * v1 - self.ic1eq[ch];
+        let n2 = 2.0 * v2 - self.ic2eq[ch];
+        if FLUSH {
+            self.ic1eq[ch] = flush_subnormal(n1);
+            self.ic2eq[ch] = flush_subnormal(n2);
+        } else {
+            self.ic1eq[ch] = n1;
+            self.ic2eq[ch] = n2;
+        }
         c.m0 * x + c.m1 * v1 + c.m2 * v2
     }
 

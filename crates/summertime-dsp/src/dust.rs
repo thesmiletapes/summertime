@@ -1,7 +1,7 @@
 //! Dust module: vintage sampler crunch (mu-law companding, smooth sample-rate
 //! reduction, optical/limiting dynamics, and resonant analog coloring filters).
 
-use crate::denormal::{flush_subnormal, sanitize_audio};
+use crate::denormal::{fast_exp2_nonneg, fast_log2, fast_tanh, flush_subnormal, sanitize_audio};
 use crate::dynamics::SoftKneeCompressor;
 use crate::svf::{SvfCoeffs, TptSvf};
 
@@ -21,13 +21,40 @@ pub enum DustMode {
 }
 
 #[inline(always)]
-fn xorshift32_bipolar(state: &mut u32) -> f32 {
+fn xorshift32_tpdf(state: &mut u32) -> f32 {
     let mut x = *state;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
     *state = x;
-    ((x >> 8) as f32 * (1.0 / 8_388_608.0)) - 1.0
+    let a = ((x >> 20) & 0xFFF) as i32;
+    let b = ((x >> 8) & 0xFFF) as i32;
+    (a - b) as f32 * (0.45 / 4095.0)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DustCached {
+    pre_coeffs: SvfCoeffs,
+    post_coeffs: SvfCoeffs,
+    srr_rate_ratio: f32,
+    inv_srr_rate_ratio: f32,
+    mu: f32,
+    inv_mu: f32,
+    log2_1p_mu: f32,
+    inv_log2_1p_mu: f32,
+    levels: f32,
+    inv_levels: f32,
+    sat_drive: f32,
+    sat_bias: f32,
+    sat_bias_tanh: f32,
+    sat_norm: f32,
+    comp_thresh: f32,
+    comp_ratio: f32,
+    comp_knee: f32,
+    comp_attack: f32,
+    comp_release: f32,
+    comp_makeup: f32,
+    fade_base: f32,
 }
 
 /// Multi-mode vintage sampler crunch, optical/limiting dynamics, and warm filter module.
@@ -43,6 +70,10 @@ pub struct Dust {
     rng: u32,
     was_active: bool,
     active_mode: DustMode,
+    cache_valid: bool,
+    cached_dust: f32,
+    cached_mode: DustMode,
+    cached: DustCached,
 }
 
 impl Dust {
@@ -50,8 +81,9 @@ impl Dust {
 
     /// Creates a new `Dust` processor.
     pub fn new() -> Self {
+        let sr = 48_000.0;
         Self {
-            sample_rate: 48_000.0,
+            sample_rate: sr,
             srr_phase: 0.0,
             held: [0.0, 0.0],
             prev_held: [0.0, 0.0],
@@ -61,6 +93,10 @@ impl Dust {
             rng: 0x9E37_79B9,
             was_active: false,
             active_mode: DustMode::Mpc,
+            cache_valid: false,
+            cached_dust: -1.0,
+            cached_mode: DustMode::Mpc,
+            cached: Self::compute_cached(DustMode::Mpc, 0.0, sr),
         }
     }
 
@@ -82,6 +118,8 @@ impl Dust {
         self.comp.reset();
         self.rng = 0x9E37_79B9;
         self.was_active = false;
+        self.cache_valid = false;
+        self.cached_dust = -1.0;
     }
 
     /// Processes a stereo frame; bypasses cleanly when `dust <= 0.001 || dust_mix <= 0.001`.
@@ -95,11 +133,153 @@ impl Dust {
     ) -> [f32; 2] {
         let d = dust.clamp(0.0, 1.0);
         let mix = dust_mix.clamp(0.0, 1.0);
+        if !self.prepare_active(d, mix, mode) {
+            return input;
+        }
+
+        let clean_in = [sanitize_audio(input[0]), sanitize_audio(input[1])];
+        let c = self.cached;
+        let wet = match mode {
+            DustMode::Mpc => self.process_mpc(clean_in, &c),
+            DustMode::Vinyl => self.process_vinyl(clean_in, &c),
+            DustMode::Lofi => self.process_lofi(clean_in, &c),
+        };
+
+        let fade = c.fade_base * mix;
+        [
+            clean_in[0] + fade * (wet[0] - clean_in[0]),
+            clean_in[1] + fade * (wet[1] - clean_in[1]),
+        ]
+    }
+
+    #[inline(never)]
+    pub(crate) fn process_block(
+        &mut self,
+        frames: &mut [[f32; 2]],
+        dust: f32,
+        dust_mix: f32,
+        mode: DustMode,
+    ) {
+        let d = dust.clamp(0.0, 1.0);
+        let mix = dust_mix.clamp(0.0, 1.0);
+        if !self.prepare_active(d, mix, mode) {
+            return;
+        }
+
+        let c = self.cached;
+        self.comp.set_params(
+            c.comp_thresh,
+            c.comp_ratio,
+            c.comp_knee,
+            c.comp_attack,
+            c.comp_release,
+            c.comp_makeup,
+        );
+        let fade = c.fade_base * mix;
+        match mode {
+            DustMode::Mpc => self.process_mpc_block(frames, &c, fade),
+            DustMode::Vinyl => {
+                for frame in frames.iter_mut() {
+                    let clean_in = *frame;
+                    let wet = self.process_vinyl_cached::<false>(clean_in, &c);
+                    *frame = [
+                        clean_in[0] + fade * (wet[0] - clean_in[0]),
+                        clean_in[1] + fade * (wet[1] - clean_in[1]),
+                    ];
+                }
+                self.comp.flush_states();
+                self.color_filter.flush_states();
+                self.post_lpf.flush_states();
+            }
+            DustMode::Lofi => self.process_lofi_block(frames, &c, fade),
+        }
+    }
+
+    #[inline(always)]
+    fn process_mpc_block(&mut self, frames: &mut [[f32; 2]], c: &DustCached, fade: f32) {
+        let mut clean_buf = [[0.0_f32; 2]; 64];
+        let mut offset = 0;
+        while offset < frames.len() {
+            let n = (frames.len() - offset).min(64);
+            let chunk = &mut frames[offset..offset + n];
+
+            for (i, frame) in chunk.iter_mut().enumerate() {
+                let clean = *frame;
+                clean_buf[i] = clean;
+                let pre = self.color_filter.process_no_flush(clean, c.pre_coeffs);
+                let q = self.sample_rate_reduce_quantize::<false>(pre, c);
+                *frame = self.post_lpf.process_no_flush(q, c.post_coeffs);
+            }
+
+            for (i, frame) in chunk.iter_mut().enumerate() {
+                let wet = self.comp.process_cached::<false>(*frame);
+                let clean = clean_buf[i];
+                *frame = [
+                    clean[0] + fade * (wet[0] - clean[0]),
+                    clean[1] + fade * (wet[1] - clean[1]),
+                ];
+            }
+
+            offset += n;
+        }
+        self.held = [flush_subnormal(self.held[0]), flush_subnormal(self.held[1])];
+        self.prev_held = [
+            flush_subnormal(self.prev_held[0]),
+            flush_subnormal(self.prev_held[1]),
+        ];
+        self.color_filter.flush_states();
+        self.post_lpf.flush_states();
+        self.comp.flush_states();
+    }
+
+    #[inline(always)]
+    fn process_lofi_block(&mut self, frames: &mut [[f32; 2]], c: &DustCached, fade: f32) {
+        let mut clean_buf = [[0.0_f32; 2]; 64];
+        let mut offset = 0;
+        while offset < frames.len() {
+            let n = (frames.len() - offset).min(64);
+            let chunk = &mut frames[offset..offset + n];
+
+            for (i, frame) in chunk.iter_mut().enumerate() {
+                let clean = *frame;
+                clean_buf[i] = clean;
+                let pre = self.color_filter.process_no_flush(clean, c.pre_coeffs);
+                let q = self.sample_rate_reduce_quantize::<false>(pre, c);
+                let sat = [
+                    fast_tanh(c.sat_drive * q[0]) * c.sat_norm,
+                    fast_tanh(c.sat_drive * q[1]) * c.sat_norm,
+                ];
+                *frame = self.post_lpf.process_no_flush(sat, c.post_coeffs);
+            }
+
+            for (i, frame) in chunk.iter_mut().enumerate() {
+                let wet = self.comp.process_cached::<false>(*frame);
+                let clean = clean_buf[i];
+                *frame = [
+                    clean[0] + fade * (wet[0] - clean[0]),
+                    clean[1] + fade * (wet[1] - clean[1]),
+                ];
+            }
+
+            offset += n;
+        }
+        self.held = [flush_subnormal(self.held[0]), flush_subnormal(self.held[1])];
+        self.prev_held = [
+            flush_subnormal(self.prev_held[0]),
+            flush_subnormal(self.prev_held[1]),
+        ];
+        self.color_filter.flush_states();
+        self.post_lpf.flush_states();
+        self.comp.flush_states();
+    }
+
+    #[inline(always)]
+    fn prepare_active(&mut self, d: f32, mix: f32, mode: DustMode) -> bool {
         if d <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
             if self.was_active {
                 self.reset();
             }
-            return input;
+            return false;
         }
         if self.was_active && self.active_mode != mode {
             self.reset();
@@ -107,127 +287,224 @@ impl Dust {
         self.was_active = true;
         self.active_mode = mode;
 
-        let clean_in = [sanitize_audio(input[0]), sanitize_audio(input[1])];
-        let wet = match mode {
-            DustMode::Mpc => self.process_mpc(clean_in, d),
-            DustMode::Vinyl => self.process_vinyl(clean_in, d),
-            DustMode::Lofi => self.process_lofi(clean_in, d),
-        };
-
-        // Smooth fade at very low dust settings (`0..8%`) combined with parallel `dust_mix`.
-        let fade = (d / 0.08).min(1.0) * mix;
-        [
-            clean_in[0] + fade * (wet[0] - clean_in[0]),
-            clean_in[1] + fade * (wet[1] - clean_in[1]),
-        ]
+        if !self.cache_valid || (d - self.cached_dust).abs() > 1e-4 || mode != self.cached_mode {
+            self.cached = Self::compute_cached(mode, d, self.sample_rate);
+            self.cached_dust = d;
+            self.cached_mode = mode;
+            self.cache_valid = true;
+        }
+        true
     }
 
-    #[inline]
-    fn process_mpc(&mut self, input: [f32; 2], d: f32) -> [f32; 2] {
+    #[cold]
+    fn compute_cached(mode: DustMode, d: f32, sr: f32) -> DustCached {
+        let ref_sr = sr.min(44_100.0);
+        let fade_base = (d / 0.08).min(1.0);
+        match mode {
+            DustMode::Mpc => {
+                let srr_curve = d.powf(0.85);
+                let virtual_sr = (ref_sr * (11_000.0 / ref_sr).powf(srr_curve)).min(sr);
+                let srr_rate_ratio = (virtual_sr / sr).clamp(0.05, 1.0);
+                let bits = 18.0 - 6.0 * d.powf(0.75);
+                let mu = 120.0 + 135.0 * d;
+                let log2_1p_mu = (1.0 + mu).log2();
+                let levels = 2.0_f32.powf(bits - 1.0);
+                DustCached {
+                    pre_coeffs: SvfCoeffs::lowpass(17_000.0 - 9_500.0 * d, 0.707, sr),
+                    post_coeffs: SvfCoeffs::lowpass(16_000.0 - 9_500.0 * d, 0.75 + 0.35 * d, sr),
+                    srr_rate_ratio,
+                    inv_srr_rate_ratio: 1.0 / srr_rate_ratio,
+                    mu,
+                    inv_mu: 1.0 / mu,
+                    log2_1p_mu,
+                    inv_log2_1p_mu: 1.0 / log2_1p_mu,
+                    levels,
+                    inv_levels: 1.0 / levels,
+                    sat_drive: 1.0,
+                    sat_bias: 0.0,
+                    sat_bias_tanh: 0.0,
+                    sat_norm: 1.0,
+                    comp_thresh: -14.0 - 4.0 * d,
+                    comp_ratio: 1.0 + 1.3 * d,
+                    comp_knee: 8.0,
+                    comp_attack: 12.0,
+                    comp_release: 90.0,
+                    comp_makeup: 0.8 * d,
+                    fade_base,
+                }
+            }
+            DustMode::Vinyl => {
+                let drive = 1.0 + 0.9 * d;
+                let bias = 0.08 * d;
+                DustCached {
+                    pre_coeffs: SvfCoeffs::highpass(35.0 + 55.0 * d, 0.65, sr),
+                    post_coeffs: SvfCoeffs::lowpass(14_000.0 - 7_500.0 * d, 0.75 + 0.25 * d, sr),
+                    srr_rate_ratio: 1.0,
+                    inv_srr_rate_ratio: 1.0,
+                    mu: 255.0,
+                    inv_mu: 1.0 / 255.0,
+                    log2_1p_mu: 8.0,
+                    inv_log2_1p_mu: 0.125,
+                    levels: 2048.0,
+                    inv_levels: 1.0 / 2048.0,
+                    sat_drive: drive,
+                    sat_bias: bias,
+                    sat_bias_tanh: fast_tanh(bias),
+                    sat_norm: 1.0 / (1.0 + 0.35 * (drive - 1.0)),
+                    comp_thresh: -14.0 - 7.0 * d,
+                    comp_ratio: 1.0 + 2.2 * d,
+                    comp_knee: 10.0,
+                    comp_attack: 10.0,
+                    comp_release: 160.0,
+                    comp_makeup: 1.4 * d,
+                    fade_base,
+                }
+            }
+            DustMode::Lofi => {
+                let srr_curve = d.powf(0.85);
+                let virtual_sr = (ref_sr * (7_500.0 / ref_sr).powf(srr_curve)).min(sr);
+                let srr_rate_ratio = (virtual_sr / sr).clamp(0.05, 1.0);
+                let bits = 16.0 - 7.0 * d.powf(0.75);
+                let mu = 255.0_f32;
+                let log2_1p_mu = 8.0_f32; // log2(256) == 8.0 exact
+                let levels = 2.0_f32.powf(bits - 1.0);
+                let drive = 1.0 + 1.8 * d;
+                DustCached {
+                    pre_coeffs: SvfCoeffs::lowpass(12_500.0 - 8_000.0 * d, 0.707, sr),
+                    post_coeffs: SvfCoeffs::lowpass(12_000.0 - 7_500.0 * d, 0.85 + 0.60 * d, sr),
+                    srr_rate_ratio,
+                    inv_srr_rate_ratio: 1.0 / srr_rate_ratio,
+                    mu,
+                    inv_mu: 1.0 / mu,
+                    log2_1p_mu,
+                    inv_log2_1p_mu: 0.125,
+                    levels,
+                    inv_levels: 1.0 / levels,
+                    sat_drive: drive,
+                    sat_bias: 0.0,
+                    sat_bias_tanh: 0.0,
+                    sat_norm: 1.0 / (1.0 + 0.45 * (drive - 1.0)),
+                    comp_thresh: -12.0 - 7.0 * d,
+                    comp_ratio: 1.0 + 5.0 * d,
+                    comp_knee: 4.0,
+                    comp_attack: 2.0,
+                    comp_release: 65.0,
+                    comp_makeup: 1.2 * d,
+                    fade_base,
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn process_mpc(&mut self, input: [f32; 2], c: &DustCached) -> [f32; 2] {
+        self.comp.set_params(
+            c.comp_thresh,
+            c.comp_ratio,
+            c.comp_knee,
+            c.comp_attack,
+            c.comp_release,
+            c.comp_makeup,
+        );
+        self.process_mpc_cached(input, c)
+    }
+
+    #[inline(always)]
+    fn process_mpc_cached(&mut self, input: [f32; 2], c: &DustCached) -> [f32; 2] {
         // Gentle ADC anti-aliasing pre-LPF avoids harsh digital foldback before SRR.
-        let pre_coeffs = SvfCoeffs::lowpass(17_000.0 - 9_500.0 * d, 0.707, self.sample_rate);
-        let pre = self.color_filter.process(input, pre_coeffs);
+        let pre = self.color_filter.process(input, c.pre_coeffs);
 
-        // Smooth SRR down to ~11 kHz at full amount (~26 kHz around mid-settings).
-        let srr_out = self.sample_rate_reduce(pre, 11_000.0, d.powf(0.85));
-
-        // Mu-law companding (~18 -> 12-bit) with signal-gated TPDF dither.
-        let bits = 18.0 - 6.0 * d.powf(0.75);
-        let mu = 120.0 + 135.0 * d;
-        let q = [
-            Self::mu_law_quantize(srr_out[0], bits, mu, &mut self.rng),
-            Self::mu_law_quantize(srr_out[1], bits, mu, &mut self.rng),
-        ];
+        // Smooth SRR down to ~11 kHz at full amount (~26 kHz around mid-settings) + mu-law companding.
+        let q = self.sample_rate_reduce_quantize::<true>(pre, c);
 
         // Warm resonant post-LPF + light transient glue.
-        let lpf_coeffs =
-            SvfCoeffs::lowpass(16_000.0 - 9_500.0 * d, 0.75 + 0.35 * d, self.sample_rate);
-        let filtered = self.post_lpf.process(q, lpf_coeffs);
-        self.comp.process(
-            filtered,
-            -14.0 - 4.0 * d,
-            1.0 + 1.3 * d,
-            8.0,
-            12.0,
-            90.0,
-            0.8 * d,
-        )
+        let filtered = self.post_lpf.process(q, c.post_coeffs);
+        self.comp.process_cached::<true>(filtered)
     }
 
-    #[inline]
-    fn process_vinyl(&mut self, input: [f32; 2], d: f32) -> [f32; 2] {
-        // No harsh SRR: optical peak compression -> micro-saturation -> warm bandpass/LPF.
-        let comp_out = self.comp.process(
-            input,
-            -14.0 - 7.0 * d,
-            1.0 + 2.2 * d,
-            10.0,
-            10.0,
-            160.0,
-            1.4 * d,
+    #[inline(always)]
+    fn process_vinyl(&mut self, input: [f32; 2], c: &DustCached) -> [f32; 2] {
+        self.comp.set_params(
+            c.comp_thresh,
+            c.comp_ratio,
+            c.comp_knee,
+            c.comp_attack,
+            c.comp_release,
+            c.comp_makeup,
         );
-
-        let drive = 1.0 + 0.9 * d;
-        let bias = 0.08 * d;
-        let bias_tanh = bias.tanh();
-        let norm = 1.0 / (1.0 + 0.35 * (drive - 1.0));
-        let sat = [
-            ((drive * comp_out[0] + bias).tanh() - bias_tanh) * norm,
-            ((drive * comp_out[1] + bias).tanh() - bias_tanh) * norm,
-        ];
-
-        let hpf_coeffs = SvfCoeffs::highpass(35.0 + 55.0 * d, 0.65, self.sample_rate);
-        let band = self.color_filter.process(sat, hpf_coeffs);
-        let lpf_coeffs =
-            SvfCoeffs::lowpass(14_000.0 - 7_500.0 * d, 0.75 + 0.25 * d, self.sample_rate);
-        self.post_lpf.process(band, lpf_coeffs)
+        self.process_vinyl_cached::<true>(input, c)
     }
 
-    #[inline]
-    fn process_lofi(&mut self, input: [f32; 2], d: f32) -> [f32; 2] {
-        // Pre-LPF tames ultrasonic aliasing before deeper SRR down to ~7.5 kHz.
-        let pre_coeffs = SvfCoeffs::lowpass(12_500.0 - 8_000.0 * d, 0.707, self.sample_rate);
-        let pre = self.color_filter.process(input, pre_coeffs);
-        let srr_out = self.sample_rate_reduce(pre, 7_500.0, d.powf(0.85));
+    #[inline(always)]
+    fn process_vinyl_cached<const FLUSH: bool>(
+        &mut self,
+        input: [f32; 2],
+        c: &DustCached,
+    ) -> [f32; 2] {
+        // No harsh SRR: optical peak compression -> micro-saturation -> warm bandpass/LPF.
+        let comp_out = self.comp.process_cached::<FLUSH>(input);
 
-        // Deeper mu-law companding (~16 -> 9-bit).
-        let bits = 16.0 - 7.0 * d.powf(0.75);
-        let q = [
-            Self::mu_law_quantize(srr_out[0], bits, 255.0, &mut self.rng),
-            Self::mu_law_quantize(srr_out[1], bits, 255.0, &mut self.rng),
+        let sat = [
+            (fast_tanh(c.sat_drive * comp_out[0] + c.sat_bias) - c.sat_bias_tanh) * c.sat_norm,
+            (fast_tanh(c.sat_drive * comp_out[1] + c.sat_bias) - c.sat_bias_tanh) * c.sat_norm,
         ];
+
+        let band = if FLUSH {
+            self.color_filter.process(sat, c.pre_coeffs)
+        } else {
+            self.color_filter.process_no_flush(sat, c.pre_coeffs)
+        };
+        if FLUSH {
+            self.post_lpf.process(band, c.post_coeffs)
+        } else {
+            self.post_lpf.process_no_flush(band, c.post_coeffs)
+        }
+    }
+
+    #[inline(always)]
+    fn process_lofi(&mut self, input: [f32; 2], c: &DustCached) -> [f32; 2] {
+        self.comp.set_params(
+            c.comp_thresh,
+            c.comp_ratio,
+            c.comp_knee,
+            c.comp_attack,
+            c.comp_release,
+            c.comp_makeup,
+        );
+        self.process_lofi_cached(input, c)
+    }
+
+    #[inline(always)]
+    fn process_lofi_cached(&mut self, input: [f32; 2], c: &DustCached) -> [f32; 2] {
+        // Pre-LPF tames ultrasonic aliasing before deeper SRR down to ~7.5 kHz + mu-law companding.
+        let pre = self.color_filter.process(input, c.pre_coeffs);
+        let q = self.sample_rate_reduce_quantize::<true>(pre, c);
 
         // Peak saturation -> resonant analog LPF -> soft limiting compression.
-        let drive = 1.0 + 1.8 * d;
-        let norm = 1.0 / (1.0 + 0.45 * (drive - 1.0));
-        let sat = [(drive * q[0]).tanh() * norm, (drive * q[1]).tanh() * norm];
+        let sat = [
+            fast_tanh(c.sat_drive * q[0]) * c.sat_norm,
+            fast_tanh(c.sat_drive * q[1]) * c.sat_norm,
+        ];
 
-        let lpf_coeffs =
-            SvfCoeffs::lowpass(12_000.0 - 7_500.0 * d, 0.85 + 0.60 * d, self.sample_rate);
-        let filtered = self.post_lpf.process(sat, lpf_coeffs);
-        self.comp.process(
-            filtered,
-            -12.0 - 7.0 * d,
-            1.0 + 5.0 * d,
-            4.0,
-            2.0,
-            65.0,
-            1.2 * d,
-        )
+        let filtered = self.post_lpf.process(sat, c.post_coeffs);
+        self.comp.process_cached::<true>(filtered)
     }
 
-    #[inline]
-    fn sample_rate_reduce(&mut self, input: [f32; 2], min_sr: f32, curve: f32) -> [f32; 2] {
-        let ref_sr = self.sample_rate.min(44_100.0);
-        let virtual_sr = (ref_sr * (min_sr / ref_sr).powf(curve)).min(self.sample_rate);
-        let rate_ratio = (virtual_sr / self.sample_rate).clamp(0.05, 1.0);
-
-        self.srr_phase += rate_ratio;
+    #[inline(always)]
+    fn sample_rate_reduce_quantize<const FLUSH: bool>(
+        &mut self,
+        input: [f32; 2],
+        c: &DustCached,
+    ) -> [f32; 2] {
+        self.srr_phase += c.srr_rate_ratio;
         if self.srr_phase >= 1.0 {
-            let overshoot = ((self.srr_phase - 1.0) / rate_ratio).clamp(0.0, 1.0);
+            let overshoot = ((self.srr_phase - 1.0) * c.inv_srr_rate_ratio).clamp(0.0, 1.0);
             self.srr_phase -= 1.0;
             self.prev_held = self.held;
-            self.held = [flush_subnormal(input[0]), flush_subnormal(input[1])];
+            self.held = [
+                Self::mu_law_quantize::<FLUSH>(input[0], c, &mut self.rng),
+                Self::mu_law_quantize::<FLUSH>(input[1], c, &mut self.rng),
+            ];
             [
                 self.prev_held[0] + (self.held[0] - self.prev_held[0]) * overshoot,
                 self.prev_held[1] + (self.held[1] - self.prev_held[1]) * overshoot,
@@ -238,22 +515,36 @@ impl Dust {
     }
 
     #[inline(always)]
-    fn mu_law_quantize(x: f32, bits: f32, mu: f32, rng: &mut u32) -> f32 {
+    fn mu_law_quantize<const FLUSH: bool>(x: f32, c: &DustCached, rng: &mut u32) -> f32 {
         const HEADROOM: f32 = 1.5;
-        let norm_x = (x / HEADROOM).clamp(-1.0, 1.0);
+        const INV_HEADROOM: f32 = 1.0 / HEADROOM;
+        let norm_x = (x * INV_HEADROOM).clamp(-1.0, 1.0);
         let abs_x = norm_x.abs();
-        let inv_ln_mu = 1.0 / (1.0 + mu).ln();
-        let compressed = norm_x.signum() * (1.0 + mu * abs_x).ln() * inv_ln_mu;
+        let compressed = if abs_x == 0.0 {
+            0.0
+        } else {
+            norm_x.signum() * fast_log2(1.0 + c.mu * abs_x) * c.inv_log2_1p_mu
+        };
 
-        let levels = 2.0_f32.powf(bits - 1.0);
-        let inv_levels = 1.0 / levels;
         // Gate dither by signal amplitude so exact silence remains 0.0.
         let gate = (x.abs() * 25.0).min(1.0);
-        let tpdf = 0.45 * gate * 0.5 * (xorshift32_bipolar(rng) - xorshift32_bipolar(rng));
-        let q = ((compressed * levels + tpdf).round() * inv_levels).clamp(-1.0, 1.0);
+        let tpdf = gate * xorshift32_tpdf(rng);
+        let scaled = compressed * c.levels + tpdf;
+        let round_bias = if scaled >= 0.0 { 0.5 } else { -0.5 };
+        let rounded = ((scaled + round_bias) as i32) as f32;
+        let q = (rounded * c.inv_levels).clamp(-1.0, 1.0);
 
-        let expanded = q.signum() * ((1.0 + mu).powf(q.abs()) - 1.0) / mu;
-        flush_subnormal(expanded * HEADROOM)
+        let expanded = if q == 0.0 {
+            0.0
+        } else {
+            q.signum() * (fast_exp2_nonneg(q.abs() * c.log2_1p_mu) - 1.0) * c.inv_mu
+        };
+        let out = expanded * HEADROOM;
+        if FLUSH {
+            flush_subnormal(out)
+        } else {
+            out
+        }
     }
 
     /// Exposes internal filter and compressor states for subnormal verification tests.

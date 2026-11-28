@@ -67,4 +67,10 @@ impl Smoother {
     pub fn current(&self) -> f32 {
         self.current
     }
+
+    /// Returns `true` when the smoother has settled at its target.
+    #[inline(always)]
+    pub fn is_settled(&self) -> bool {
+        self.current == self.target
+    }
 }

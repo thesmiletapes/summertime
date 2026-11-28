@@ -1,9 +1,7 @@
 //! Wobble module: Catmull-Rom modulated delay line with multi-mode Wow, Flutter, and LPF sag.
 
-use core::f32::consts::TAU;
-
 use crate::delay::StereoDelayLine;
-use crate::denormal::flush_subnormal;
+use crate::denormal::{fast_sin_turns, flush_subnormal};
 use crate::svf::{SvfCoeffs, TptSvf};
 
 /// Character mode for the tape wow and flutter modulator.
@@ -22,6 +20,17 @@ pub enum WobbleMode {
 #[inline]
 pub fn latency_samples_for_rate(sample_rate: f32) -> usize {
     ((0.005 * sample_rate.max(8000.0)).round() as usize).max(4)
+}
+
+#[inline(always)]
+fn wrap_unit_phase(p: f32) -> f32 {
+    if p >= 1.0 {
+        p - 1.0
+    } else if p < 0.0 {
+        p + 1.0
+    } else {
+        p
+    }
 }
 
 #[inline(always)]
@@ -62,6 +71,7 @@ pub struct Wobble {
     drift_coeff: f32,
     flutter_noise_coeff: f32,
     sag_update_counter: u8,
+    last_sag_cutoff: f32,
     was_active: bool,
     rng: u32,
 }
@@ -92,6 +102,7 @@ impl Wobble {
             drift_coeff: 0.001,
             flutter_noise_coeff: 0.01,
             sag_update_counter: 0,
+            last_sag_cutoff: -1.0,
             was_active: false,
             rng: 0x517C_C1B7,
         }
@@ -127,6 +138,7 @@ impl Wobble {
         self.flutter_noise = 0.0;
         self.stereo_drift = 0.0;
         self.sag_update_counter = 0;
+        self.last_sag_cutoff = -1.0;
         self.was_active = false;
         self.rng = 0x517C_C1B7;
     }
@@ -160,11 +172,10 @@ impl Wobble {
         wobble_mix: f32,
         mode: WobbleMode,
     ) -> [f32; 2] {
-        self.delay.push(input);
-
         let w = wobble.clamp(0.0, 1.0);
         let mix = wobble_mix.clamp(0.0, 1.0);
         if w <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
+            self.delay.push(input);
             if self.was_active {
                 self.reset_modulation();
             }
@@ -176,11 +187,72 @@ impl Wobble {
         }
         self.was_active = true;
 
-        self.advance_oscillators();
-
-        // Phase-safe depth scaling: `wobble_mix` scales excursion instead of dry/wet blending.
         let eff = w * mix;
         let amt = eff * eff;
+        self.process_active_frame::<true>(input, amt, mode)
+    }
+
+    #[inline(never)]
+    pub(crate) fn process_block(
+        &mut self,
+        frames: &mut [[f32; 2]],
+        wobble: f32,
+        wobble_mix: f32,
+        mode: WobbleMode,
+    ) {
+        let w = wobble.clamp(0.0, 1.0);
+        let mix = wobble_mix.clamp(0.0, 1.0);
+        if w <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
+            if self.was_active {
+                self.reset_modulation();
+            }
+            let d = self.base_delay_samples as f32;
+            for frame in frames.iter_mut() {
+                self.delay.push(*frame);
+                *frame = [
+                    self.delay.read_catmull_rom_channel(0, d),
+                    self.delay.read_catmull_rom_channel(1, d),
+                ];
+            }
+            return;
+        }
+        self.was_active = true;
+
+        let eff = w * mix;
+        let amt = eff * eff;
+        match mode {
+            WobbleMode::Wow => {
+                for frame in frames.iter_mut() {
+                    *frame = self.process_active_frame::<false>(*frame, amt, WobbleMode::Wow);
+                }
+            }
+            WobbleMode::Tape => {
+                for frame in frames.iter_mut() {
+                    *frame = self.process_active_frame::<false>(*frame, amt, WobbleMode::Tape);
+                }
+            }
+            WobbleMode::Warped => {
+                for frame in frames.iter_mut() {
+                    *frame = self.process_active_frame::<false>(*frame, amt, WobbleMode::Warped);
+                }
+            }
+        }
+        self.wow_drift = flush_subnormal(self.wow_drift);
+        self.flutter_noise = flush_subnormal(self.flutter_noise);
+        self.stereo_drift = flush_subnormal(self.stereo_drift);
+        self.sag_lpf.flush_states();
+    }
+
+    #[inline(always)]
+    fn process_active_frame<const FLUSH: bool>(
+        &mut self,
+        input: [f32; 2],
+        amt: f32,
+        mode: WobbleMode,
+    ) -> [f32; 2] {
+        self.delay.push(input);
+        self.advance_oscillators::<FLUSH>();
+
         let frame = self.compute_frame_params(amt, mode);
 
         let base = self.base_delay_samples as f32;
@@ -191,66 +263,81 @@ impl Wobble {
         let wet_l = self.delay.read_catmull_rom_channel(0, delay_l) * frame.am_l;
         let wet_r = self.delay.read_catmull_rom_channel(1, delay_r) * frame.am_r;
 
-        if self.sag_update_counter == 0 {
+        if self.sag_update_counter == 0 && (frame.sag_cutoff - self.last_sag_cutoff).abs() > 0.5 {
             self.sag_coeffs = SvfCoeffs::lowpass(frame.sag_cutoff, 0.707, self.sample_rate);
+            self.last_sag_cutoff = frame.sag_cutoff;
         }
         self.sag_update_counter = (self.sag_update_counter + 1) & 15;
 
-        self.sag_lpf.process([wet_l, wet_r], self.sag_coeffs)
+        if FLUSH {
+            self.sag_lpf.process([wet_l, wet_r], self.sag_coeffs)
+        } else {
+            self.sag_lpf
+                .process_no_flush([wet_l, wet_r], self.sag_coeffs)
+        }
     }
 
     #[inline(always)]
-    fn advance_oscillators(&mut self) {
+    fn advance_oscillators<const FLUSH: bool>(&mut self) {
         let r_wow = xorshift32(&mut self.rng);
         let r_flt = xorshift32(&mut self.rng);
         let r_str = xorshift32(&mut self.rng);
-        self.wow_drift =
-            flush_subnormal(self.wow_drift + self.drift_coeff * (r_wow - self.wow_drift));
-        self.flutter_noise = flush_subnormal(
-            self.flutter_noise + self.flutter_noise_coeff * (r_flt - self.flutter_noise),
-        );
-        self.stereo_drift =
-            flush_subnormal(self.stereo_drift + self.drift_coeff * (r_str - self.stereo_drift));
+        let next_wow = self.wow_drift + self.drift_coeff * (r_wow - self.wow_drift);
+        let next_flt = self.flutter_noise + self.flutter_noise_coeff * (r_flt - self.flutter_noise);
+        let next_str = self.stereo_drift + self.drift_coeff * (r_str - self.stereo_drift);
+        if FLUSH {
+            self.wow_drift = flush_subnormal(next_wow);
+            self.flutter_noise = flush_subnormal(next_flt);
+            self.stereo_drift = flush_subnormal(next_str);
+        } else {
+            self.wow_drift = next_wow;
+            self.flutter_noise = next_flt;
+            self.stereo_drift = next_str;
+        }
 
+        let inv_sr = 1.0 / self.sample_rate;
         let wow_hz_a = Self::WOW_HZ_A * (1.0 + 0.30 * self.wow_drift);
         let wow_hz_b = Self::WOW_HZ_B * (1.0 - 0.22 * self.wow_drift);
-        self.wow_phase_a = (self.wow_phase_a + wow_hz_a / self.sample_rate).fract();
-        self.wow_phase_b = (self.wow_phase_b + wow_hz_b / self.sample_rate).fract();
+        self.wow_phase_a = wrap_unit_phase(self.wow_phase_a + wow_hz_a * inv_sr);
+        self.wow_phase_b = wrap_unit_phase(self.wow_phase_b + wow_hz_b * inv_sr);
 
         let flt_hz_a = Self::FLUTTER_HZ_A * (1.0 + 0.18 * self.flutter_noise);
         let flt_hz_b = Self::FLUTTER_HZ_B * (1.0 - 0.14 * self.flutter_noise);
-        self.flutter_phase_a = (self.flutter_phase_a + flt_hz_a / self.sample_rate).fract();
-        self.flutter_phase_b = (self.flutter_phase_b + flt_hz_b / self.sample_rate).fract();
+        self.flutter_phase_a = wrap_unit_phase(self.flutter_phase_a + flt_hz_a * inv_sr);
+        self.flutter_phase_b = wrap_unit_phase(self.flutter_phase_b + flt_hz_b * inv_sr);
     }
 
     #[inline(always)]
     fn compute_frame_params(&self, amt: f32, mode: WobbleMode) -> WobbleFrameParams {
-        let wow_wave = 0.55 * (TAU * self.wow_phase_a).sin()
-            + 0.30 * (TAU * self.wow_phase_b).sin()
+        let wow_wave = 0.55 * fast_sin_turns(self.wow_phase_a)
+            + 0.30 * fast_sin_turns(self.wow_phase_b)
             + 0.15 * self.wow_drift;
-        let flt_sin_a = (TAU * self.flutter_phase_a).sin();
-        let flt_wave = 0.48 * flt_sin_a
-            + 0.27 * (TAU * self.flutter_phase_b).sin()
-            + 0.25 * self.flutter_noise;
         let dip_raw = (0.5 + 0.5 * wow_wave).clamp(0.0, 1.0);
-        let flt_pos = (0.5 + 0.5 * flt_wave).clamp(0.0, 1.0);
-        let flt_neg = (0.5 - 0.5 * flt_wave).clamp(0.0, 1.0);
         let sr = self.sample_rate;
 
+        if mode == WobbleMode::Wow {
+            let mod_main = 0.0026 * sr * amt * wow_wave;
+            let stereo_offset = 0.00008 * sr * amt * self.stereo_drift;
+            let am = 1.0 - 0.025 * amt * dip_raw;
+            let sag_cutoff = 19_500.0 - amt * dip_raw * 4_500.0;
+            return WobbleFrameParams {
+                mod_main,
+                stereo_offset,
+                am_l: am,
+                am_r: am,
+                sag_cutoff,
+            };
+        }
+
+        let flt_sin_a = fast_sin_turns(self.flutter_phase_a);
+        let flt_wave = 0.48 * flt_sin_a
+            + 0.27 * fast_sin_turns(self.flutter_phase_b)
+            + 0.25 * self.flutter_noise;
+        let flt_pos = (0.5 + 0.5 * flt_wave).clamp(0.0, 1.0);
+        let flt_neg = (0.5 - 0.5 * flt_wave).clamp(0.0, 1.0);
+
         match mode {
-            WobbleMode::Wow => {
-                let mod_main = 0.0026 * sr * amt * wow_wave;
-                let stereo_offset = 0.00008 * sr * amt * self.stereo_drift;
-                let am = 1.0 - 0.025 * amt * dip_raw;
-                let sag_cutoff = 19_500.0 - amt * dip_raw * 4_500.0;
-                WobbleFrameParams {
-                    mod_main,
-                    stereo_offset,
-                    am_l: am,
-                    am_r: am,
-                    sag_cutoff,
-                }
-            }
+            WobbleMode::Wow => unreachable!(),
             WobbleMode::Tape => {
                 let mod_main = 0.0028 * sr * amt * wow_wave + 0.00040 * sr * amt * flt_wave;
                 let stereo_offset = 0.00022 * sr * amt * self.stereo_drift;
@@ -294,6 +381,8 @@ impl Default for Wobble {
 
 #[cfg(test)]
 mod tests {
+    use core::f32::consts::TAU;
+
     use super::*;
 
     fn rms(samples: &[f32]) -> f32 {

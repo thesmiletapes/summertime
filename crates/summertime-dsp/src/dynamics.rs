@@ -1,6 +1,6 @@
 //! Pure-Rust zero-allocation analog dynamics helpers (envelope follower and soft-knee compressor).
 
-use crate::denormal::{db_to_gain, flush_subnormal, sanitize_audio};
+use crate::denormal::{db_to_gain, fast_db_to_gain, fast_log2, flush_subnormal, sanitize_audio};
 
 /// One-pole asymmetric peak envelope follower with subnormal protection.
 #[derive(Debug, Clone, Copy)]
@@ -35,17 +35,29 @@ impl EnvelopeFollower {
         self.state = 0.0;
     }
 
-    /// Advances the envelope follower by one input sample and returns the tracked amplitude.
+    /// Advances the envelope follower by one sanitized non-negative peak amplitude.
     #[inline(always)]
-    pub fn process(&mut self, x: f32) -> f32 {
-        let level = sanitize_audio(x).abs();
+    pub(crate) fn process_abs<const FLUSH: bool>(&mut self, level: f32) -> f32 {
         let coeff = if level > self.state {
             self.attack_coeff
         } else {
             self.release_coeff
         };
-        self.state = flush_subnormal(self.state + coeff * (level - self.state));
+        let next = self.state + coeff * (level - self.state);
+        self.state = if FLUSH { flush_subnormal(next) } else { next };
         self.state
+    }
+
+    /// Flushes tiny envelope state once per block.
+    #[inline]
+    pub(crate) fn flush_state(&mut self) {
+        self.state = flush_subnormal(self.state);
+    }
+
+    /// Advances the envelope follower by one input sample and returns the tracked amplitude.
+    #[inline(always)]
+    pub fn process(&mut self, x: f32) -> f32 {
+        self.process_abs::<true>(sanitize_audio(x).abs())
     }
 
     /// Returns the current envelope amplitude state.
@@ -78,9 +90,24 @@ pub struct SoftKneeCompressor {
     gr_db: f32,
     last_attack_ms: f32,
     last_release_ms: f32,
+    cache_valid: bool,
+    cached_threshold_db: f32,
+    cached_ratio: f32,
+    cached_knee_db: f32,
+    cached_makeup_db: f32,
+    thresh_clamped: f32,
+    knee_clamped: f32,
+    half_knee: f32,
+    inv_two_knee: f32,
+    slope: f32,
+    knee_start_lin: f32,
+    makeup_gain: f32,
+    bypass_comp: bool,
 }
 
 impl SoftKneeCompressor {
+    const LOG10_2_X20: f32 = 6.020_6;
+
     /// Creates a new compressor initialized for 48 kHz.
     pub fn new() -> Self {
         Self {
@@ -89,6 +116,19 @@ impl SoftKneeCompressor {
             gr_db: 0.0,
             last_attack_ms: -1.0,
             last_release_ms: -1.0,
+            cache_valid: false,
+            cached_threshold_db: 0.0,
+            cached_ratio: 1.0,
+            cached_knee_db: 0.0,
+            cached_makeup_db: 0.0,
+            thresh_clamped: 0.0,
+            knee_clamped: 0.0,
+            half_knee: 0.0,
+            inv_two_knee: 0.0,
+            slope: 0.0,
+            knee_start_lin: f32::INFINITY,
+            makeup_gain: 1.0,
+            bypass_comp: true,
         }
     }
 
@@ -104,10 +144,110 @@ impl SoftKneeCompressor {
         self.gr_db = 0.0;
         self.last_attack_ms = -1.0;
         self.last_release_ms = -1.0;
+        self.cache_valid = false;
+    }
+
+    /// Updates cached attack, release, and curve coefficients when parameters change.
+    #[inline(always)]
+    pub(crate) fn set_params(
+        &mut self,
+        threshold_db: f32,
+        ratio: f32,
+        knee_db: f32,
+        attack_ms: f32,
+        release_ms: f32,
+        makeup_db: f32,
+    ) {
+        let atk = sanitize_audio(attack_ms).max(0.0);
+        let rel = sanitize_audio(release_ms).max(0.0);
+        if (atk - self.last_attack_ms).abs() > 1e-6 || (rel - self.last_release_ms).abs() > 1e-6 {
+            self.env.set_times_ms(atk, rel, self.sample_rate);
+            self.last_attack_ms = atk;
+            self.last_release_ms = rel;
+        }
+
+        let thresh = if threshold_db.is_finite() {
+            threshold_db
+        } else {
+            0.0
+        };
+        let ratio_clamped = sanitize_audio(ratio).max(1.0);
+        let knee = sanitize_audio(knee_db).max(0.0);
+        let makeup = sanitize_audio(makeup_db);
+
+        if !self.cache_valid
+            || (thresh - self.cached_threshold_db).abs() > 1e-4
+            || (ratio_clamped - self.cached_ratio).abs() > 1e-4
+            || (knee - self.cached_knee_db).abs() > 1e-4
+            || (makeup - self.cached_makeup_db).abs() > 1e-4
+        {
+            self.update_cached_curve(thresh, ratio_clamped, knee, makeup);
+        }
+    }
+
+    /// Flushes envelope and gain-reduction states once per block.
+    #[inline]
+    pub(crate) fn flush_states(&mut self) {
+        self.env.flush_state();
+        self.gr_db = flush_subnormal(self.gr_db);
+    }
+
+    /// Processes a stereo frame using the previously configured curve parameters.
+    #[inline(always)]
+    pub(crate) fn process_cached<const FLUSH: bool>(&mut self, input: [f32; 2]) -> [f32; 2] {
+        let in_l = if FLUSH {
+            sanitize_audio(input[0])
+        } else {
+            input[0]
+        };
+        let in_r = if FLUSH {
+            sanitize_audio(input[1])
+        } else {
+            input[1]
+        };
+        let peak = in_l.abs().max(in_r.abs());
+        let level = self.env.process_abs::<FLUSH>(peak);
+
+        if self.bypass_comp || level <= self.knee_start_lin {
+            self.gr_db = 0.0;
+            return [in_l * self.makeup_gain, in_r * self.makeup_gain];
+        }
+
+        let in_db = Self::LOG10_2_X20 * fast_log2(level);
+        let over = in_db - self.thresh_clamped;
+        let reduction_db = if self.knee_clamped <= 1e-4 {
+            if over > 0.0 {
+                self.slope * over
+            } else {
+                0.0
+            }
+        } else if over >= self.half_knee {
+            self.slope * over
+        } else {
+            let x = over + self.half_knee;
+            if x > 0.0 {
+                self.slope * (x * x) * self.inv_two_knee
+            } else {
+                0.0
+            }
+        };
+        self.gr_db = if FLUSH {
+            flush_subnormal(reduction_db)
+        } else {
+            reduction_db
+        };
+
+        let total_db = self.cached_makeup_db - self.gr_db;
+        let gain = if total_db == 0.0 {
+            1.0
+        } else {
+            fast_db_to_gain(total_db)
+        };
+        [in_l * gain, in_r * gain]
     }
 
     /// Processes a stereo frame using stereo-linked peak detection and a soft-knee curve.
-    #[inline]
+    #[inline(always)]
     pub fn process(
         &mut self,
         input: [f32; 2],
@@ -118,67 +258,51 @@ impl SoftKneeCompressor {
         release_ms: f32,
         makeup_db: f32,
     ) -> [f32; 2] {
-        let atk = sanitize_audio(attack_ms).max(0.0);
-        let rel = sanitize_audio(release_ms).max(0.0);
-        if (atk - self.last_attack_ms).abs() > 1e-6 || (rel - self.last_release_ms).abs() > 1e-6 {
-            self.env.set_times_ms(atk, rel, self.sample_rate);
-            self.last_attack_ms = atk;
-            self.last_release_ms = rel;
-        }
+        self.set_params(
+            threshold_db,
+            ratio,
+            knee_db,
+            attack_ms,
+            release_ms,
+            makeup_db,
+        );
+        self.process_cached::<true>(input)
+    }
 
-        let in_l = sanitize_audio(input[0]);
-        let in_r = sanitize_audio(input[1]);
-        let peak = in_l.abs().max(in_r.abs());
-        let level = self.env.process(peak);
-
-        let ratio_clamped = sanitize_audio(ratio).max(1.0);
-        let thresh = if threshold_db.is_finite() {
-            threshold_db
+    #[cold]
+    fn update_cached_curve(&mut self, thresh: f32, ratio: f32, knee: f32, makeup: f32) {
+        self.cached_threshold_db = thresh;
+        self.cached_ratio = ratio;
+        self.cached_knee_db = knee;
+        self.cached_makeup_db = makeup;
+        self.thresh_clamped = thresh;
+        self.knee_clamped = knee;
+        self.half_knee = 0.5 * knee;
+        self.inv_two_knee = if knee > 1e-4 { 1.0 / (2.0 * knee) } else { 0.0 };
+        self.slope = 1.0 - 1.0 / ratio;
+        self.bypass_comp = ratio <= 1.0001;
+        let knee_start_db = if knee > 1e-4 {
+            thresh - self.half_knee
         } else {
-            0.0
+            thresh
         };
-        let knee = sanitize_audio(knee_db).max(0.0);
-        let makeup = sanitize_audio(makeup_db);
-
-        let reduction_db = if level <= 1e-12 || ratio_clamped <= 1.0001 {
-            0.0
+        self.knee_start_lin = if self.bypass_comp {
+            f32::INFINITY
         } else {
-            let in_db = 20.0 * level.log10();
-            Self::soft_knee_reduction_db(in_db, thresh, ratio_clamped, knee)
+            db_to_gain(knee_start_db).max(1e-12)
         };
-        self.gr_db = flush_subnormal(reduction_db);
-
-        let total_db = makeup - self.gr_db;
-        let gain = if total_db == 0.0 {
+        self.makeup_gain = if makeup == 0.0 {
             1.0
         } else {
-            db_to_gain(total_db)
+            db_to_gain(makeup)
         };
-        [in_l * gain, in_r * gain]
+        self.cache_valid = true;
     }
 
     /// Returns internal states `[envelope, gain_reduction_db]` for subnormal checks.
     #[inline]
     pub fn state_values(&self) -> [f32; 2] {
         [self.env.state(), self.gr_db]
-    }
-
-    #[inline]
-    fn soft_knee_reduction_db(in_db: f32, threshold_db: f32, ratio: f32, knee_db: f32) -> f32 {
-        let slope = 1.0 - 1.0 / ratio;
-        let over = in_db - threshold_db;
-        if knee_db <= 1e-4 {
-            return if over > 0.0 { slope * over } else { 0.0 };
-        }
-        let half_knee = 0.5 * knee_db;
-        if over <= -half_knee {
-            0.0
-        } else if over >= half_knee {
-            slope * over
-        } else {
-            let x = over + half_knee;
-            slope * (x * x) / (2.0 * knee_db)
-        }
     }
 }
 

@@ -3,7 +3,7 @@
 
 use core::f32::consts::TAU;
 
-use crate::denormal::{flush_subnormal, sanitize_audio};
+use crate::denormal::{fast_cos_turns, flush_subnormal, sanitize_audio};
 
 const NUM_FDN_CHANNELS: usize = 8;
 const BYPASS_THRESHOLD: f32 = 0.001;
@@ -65,29 +65,30 @@ impl RingDelay {
     }
 
     #[inline(always)]
-    fn push(&mut self, sample: f32) {
-        self.buffer[self.write_idx] = flush_subnormal(sample);
-        self.write_idx = (self.write_idx + 1) & self.mask;
+    fn push<const FLUSH: bool>(&mut self, sample: f32) {
+        let buf = self.buffer.as_mut_slice();
+        let mask = self.mask;
+        if mask >= buf.len() {
+            return;
+        }
+        buf[self.write_idx & mask] = if FLUSH {
+            flush_subnormal(sample)
+        } else {
+            sample
+        };
+        self.write_idx = (self.write_idx + 1) & mask;
     }
 
     #[inline(always)]
     fn read_int(&self, delay_samples: usize) -> f32 {
+        let buf = self.buffer.as_slice();
+        let mask = self.mask;
+        if mask >= buf.len() {
+            return 0.0;
+        }
         let d = delay_samples.min(self.max_delay());
-        let idx = self.write_idx.wrapping_sub(d + 1) & self.mask;
-        self.buffer[idx]
-    }
-
-    #[inline(always)]
-    fn read_linear(&self, delay_samples: f32) -> f32 {
-        let max_d = self.max_delay() as f32;
-        let clamped = delay_samples.clamp(1.0, max_d.max(1.0));
-        let int_d = clamped.floor() as usize;
-        let frac = clamped - int_d as f32;
-        let idx_a = self.write_idx.wrapping_sub(int_d + 1) & self.mask;
-        let idx_b = self.write_idx.wrapping_sub(int_d + 2) & self.mask;
-        let a = self.buffer[idx_a];
-        let b = self.buffer[idx_b];
-        a + frac * (b - a)
+        let idx = self.write_idx.wrapping_sub(d + 1) & mask;
+        buf[idx]
     }
 
     fn has_subnormals(&self) -> bool {
@@ -96,6 +97,85 @@ impl RingDelay {
 
     fn max_abs(&self) -> f32 {
         self.buffer.iter().fold(0.0_f32, |m, &v| m.max(v.abs()))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct FdnDelayBank {
+    buffer: Vec<[f32; NUM_FDN_CHANNELS]>,
+    mask: usize,
+    write_idx: usize,
+}
+
+impl FdnDelayBank {
+    fn new() -> Self {
+        Self {
+            buffer: vec![[0.0; NUM_FDN_CHANNELS]; 16],
+            mask: 15,
+            write_idx: 0,
+        }
+    }
+
+    fn resize(&mut self, min_samples: usize) {
+        let cap = (min_samples + 8).max(16).next_power_of_two();
+        self.buffer.resize(cap, [0.0; NUM_FDN_CHANNELS]);
+        self.mask = cap - 1;
+        self.clear();
+    }
+
+    fn clear(&mut self) {
+        self.buffer.fill([0.0; NUM_FDN_CHANNELS]);
+        self.write_idx = 0;
+    }
+
+    #[inline(always)]
+    fn push<const FLUSH: bool>(&mut self, frame: [f32; NUM_FDN_CHANNELS]) {
+        let buf = self.buffer.as_mut_slice();
+        let mask = self.mask;
+        if mask >= buf.len() {
+            return;
+        }
+        buf[self.write_idx & mask] = if FLUSH {
+            core::array::from_fn(|i| flush_subnormal(frame[i]))
+        } else {
+            frame
+        };
+        self.write_idx = (self.write_idx + 1) & mask;
+    }
+
+    #[inline(always)]
+    fn read_linear_all(&self, delays: [f32; NUM_FDN_CHANNELS]) -> [f32; NUM_FDN_CHANNELS] {
+        let buf = self.buffer.as_slice();
+        let mask = self.mask;
+        if mask >= buf.len() {
+            return [0.0; NUM_FDN_CHANNELS];
+        }
+        let max_d = buf.len().saturating_sub(4) as f32;
+        let write_idx = self.write_idx;
+        let mut out = [0.0_f32; NUM_FDN_CHANNELS];
+        for i in 0..NUM_FDN_CHANNELS {
+            let clamped = delays[i].clamp(1.0, max_d.max(1.0));
+            let int_d = clamped as usize;
+            let frac = clamped - int_d as f32;
+            let idx_a = write_idx.wrapping_sub(int_d + 1) & mask;
+            let idx_b = write_idx.wrapping_sub(int_d + 2) & mask;
+            let a = buf[idx_a][i];
+            let b = buf[idx_b][i];
+            out[i] = a + frac * (b - a);
+        }
+        out
+    }
+
+    fn has_subnormals(&self) -> bool {
+        self.buffer
+            .iter()
+            .any(|frame| frame.iter().any(|v| v.is_subnormal()))
+    }
+
+    fn max_abs(&self) -> f32 {
+        self.buffer.iter().fold(0.0_f32, |m, frame| {
+            frame.iter().fold(m, |acc, &v| acc.max(v.abs()))
+        })
     }
 }
 
@@ -124,11 +204,20 @@ impl AllpassStage {
     }
 
     #[inline(always)]
-    fn process(&mut self, x: f32, coeff: f32) -> f32 {
+    fn process<const FLUSH: bool>(&mut self, x: f32, coeff: f32) -> f32 {
         let delayed = self.delay.read_int(self.tap_samples);
-        let v = flush_subnormal(x + coeff * delayed);
-        self.delay.push(v);
+        let v = x + coeff * delayed;
+        self.delay.push::<FLUSH>(v);
         delayed - coeff * v
+    }
+
+    fn flush_states(&mut self) {
+        let len = self.delay.buffer.len();
+        if len > 0 {
+            for s in &mut self.delay.buffer {
+                *s = flush_subnormal(*s);
+            }
+        }
     }
 }
 
@@ -205,22 +294,36 @@ impl OctaveShimmer {
 
     #[inline(always)]
     fn read_linear(&self, delay_samples: f32) -> [f32; 2] {
-        let max_d = self.buffer.len().saturating_sub(4) as f32;
+        let buf = self.buffer.as_slice();
+        let mask = self.mask;
+        if mask >= buf.len() {
+            return [0.0, 0.0];
+        }
+        let max_d = buf.len().saturating_sub(4) as f32;
         let clamped = delay_samples.clamp(1.0, max_d.max(1.0));
-        let int_d = clamped.floor() as usize;
+        let int_d = clamped as usize;
         let frac = clamped - int_d as f32;
-        let idx_a = self.write_idx.wrapping_sub(int_d + 1) & self.mask;
-        let idx_b = self.write_idx.wrapping_sub(int_d + 2) & self.mask;
-        let a = self.buffer[idx_a];
-        let b = self.buffer[idx_b];
+        let idx_a = self.write_idx.wrapping_sub(int_d + 1) & mask;
+        let idx_b = self.write_idx.wrapping_sub(int_d + 2) & mask;
+        let a = buf[idx_a];
+        let b = buf[idx_b];
         [a[0] + frac * (b[0] - a[0]), a[1] + frac * (b[1] - a[1])]
     }
 
     /// Dual-tap Hann-windowed +12 semitone (2x speed) granular pitch shifter.
-    #[inline]
-    fn process(&mut self, input: [f32; 2], lp_coeff: f32) -> [f32; 2] {
-        self.buffer[self.write_idx] = [flush_subnormal(input[0]), flush_subnormal(input[1])];
-        self.write_idx = (self.write_idx + 1) & self.mask;
+    #[inline(always)]
+    fn process<const FLUSH: bool>(&mut self, input: [f32; 2], lp_coeff: f32) -> [f32; 2] {
+        let buf = self.buffer.as_mut_slice();
+        let mask = self.mask;
+        if mask >= buf.len() {
+            return [0.0, 0.0];
+        }
+        buf[self.write_idx & mask] = if FLUSH {
+            [flush_subnormal(input[0]), flush_subnormal(input[1])]
+        } else {
+            input
+        };
+        self.write_idx = (self.write_idx + 1) & mask;
 
         let p0 = self.phase;
         let p1 = if p0 >= 0.5 { p0 - 0.5 } else { p0 + 0.5 };
@@ -230,14 +333,21 @@ impl OctaveShimmer {
         let s0 = self.read_linear(d0);
         let s1 = self.read_linear(d1);
 
-        let w0 = 0.5 * (1.0 - (TAU * p0).cos());
+        let w0 = 0.5 * (1.0 - fast_cos_turns(p0));
         let w1 = 1.0 - w0;
 
         let raw_l = w0 * s0[0] + w1 * s1[0];
         let raw_r = w0 * s0[1] + w1 * s1[1];
 
-        self.lp[0] = flush_subnormal(self.lp[0] + lp_coeff * (raw_l - self.lp[0]));
-        self.lp[1] = flush_subnormal(self.lp[1] + lp_coeff * (raw_r - self.lp[1]));
+        let lp0 = self.lp[0] + lp_coeff * (raw_l - self.lp[0]);
+        let lp1 = self.lp[1] + lp_coeff * (raw_r - self.lp[1]);
+        if FLUSH {
+            self.lp[0] = flush_subnormal(lp0);
+            self.lp[1] = flush_subnormal(lp1);
+        } else {
+            self.lp[0] = lp0;
+            self.lp[1] = lp1;
+        }
 
         self.phase += self.phase_inc;
         if self.phase >= 1.0 {
@@ -288,7 +398,7 @@ pub struct Bloom {
     pre_delay: [RingDelay; 2],
     pre_tap_samples: [usize; 2],
     allpass: [[AllpassStage; 2]; 2],
-    fdn_delays: [RingDelay; NUM_FDN_CHANNELS],
+    fdn_delays: FdnDelayBank,
     fdn_base_samples: [f32; NUM_FDN_CHANNELS],
     fdn_lp: [f32; NUM_FDN_CHANNELS],
     fdn_hp_lp: [f32; NUM_FDN_CHANNELS],
@@ -299,6 +409,10 @@ pub struct Bloom {
     duck_att_coeff: f32,
     duck_rel_coeff: f32,
     was_active: bool,
+    cache_valid: bool,
+    cached_amt: f32,
+    cached_mode: BloomMode,
+    cached_profile: ModeProfile,
 }
 
 impl Bloom {
@@ -312,7 +426,7 @@ impl Bloom {
                 [AllpassStage::new(), AllpassStage::new()],
                 [AllpassStage::new(), AllpassStage::new()],
             ],
-            fdn_delays: core::array::from_fn(|_| RingDelay::new()),
+            fdn_delays: FdnDelayBank::new(),
             fdn_base_samples: FDN_BASE_DELAYS_48K,
             fdn_lp: [0.0; NUM_FDN_CHANNELS],
             fdn_hp_lp: [0.0; NUM_FDN_CHANNELS],
@@ -323,6 +437,23 @@ impl Bloom {
             duck_att_coeff: 0.002,
             duck_rel_coeff: 0.0001,
             was_active: false,
+            cache_valid: false,
+            cached_amt: -1.0,
+            cached_mode: BloomMode::Room,
+            cached_profile: ModeProfile {
+                delay_scale: 0.42,
+                pre_delay_samples: [192, 199],
+                stereo_diff_fb: 0.0,
+                allpass_g: 0.52,
+                mod_depth: 1.2,
+                fb_gain: 0.28,
+                lp_coeff: 0.5,
+                hp_coeff: 0.01,
+                shimmer_blend: 0.0,
+                shimmer_lp_coeff: 1.0,
+                duck_strength: 0.0,
+                wet_level: 0.25,
+            },
         };
         instance.prepare(48_000.0);
         instance
@@ -352,12 +483,14 @@ impl Bloom {
             }
         }
 
+        let mut max_fdn_len = 16_usize;
         for (i, base) in FDN_BASE_DELAYS_48K.iter().enumerate() {
             let scaled = (*base * rate_scale).round().max(16.0);
             self.fdn_base_samples[i] = scaled;
-            // Extra headroom for fractional interpolation and modulation depth.
-            self.fdn_delays[i].resize(scaled as usize + 32);
+            max_fdn_len = max_fdn_len.max(scaled as usize);
         }
+        // Extra headroom for fractional interpolation and modulation depth.
+        self.fdn_delays.resize(max_fdn_len + 32);
 
         self.lfo_a = QuadLfo::new(0.47, sr, 0.0);
         self.lfo_b = QuadLfo::new(0.67, sr, 0.7);
@@ -377,14 +510,14 @@ impl Bloom {
                 stage.reset();
             }
         }
-        for delay in &mut self.fdn_delays {
-            delay.clear();
-        }
+        self.fdn_delays.clear();
         self.fdn_lp = [0.0; NUM_FDN_CHANNELS];
         self.fdn_hp_lp = [0.0; NUM_FDN_CHANNELS];
         self.shimmer.reset();
         self.duck_env = 0.0;
         self.was_active = false;
+        self.cache_valid = false;
+        self.cached_amt = -1.0;
     }
 
     /// Processes a stereo frame through the active `BloomMode` with zero allocations.
@@ -398,24 +531,137 @@ impl Bloom {
     ) -> [f32; 2] {
         let amt = sanitize_audio(bloom).clamp(0.0, 1.0);
         let mix = sanitize_audio(bloom_mix).clamp(0.0, 1.0);
+        if !self.prepare_active(amt, mix, mode) {
+            return input;
+        }
+        let fade = (amt * 20.0).min(1.0);
+        self.process_active_frame::<true, true, true, true>(input, mix, fade)
+    }
 
+    #[inline(never)]
+    pub(crate) fn process_block(
+        &mut self,
+        frames: &mut [[f32; 2]],
+        bloom: f32,
+        bloom_mix: f32,
+        mode: BloomMode,
+    ) {
+        let amt = sanitize_audio(bloom).clamp(0.0, 1.0);
+        let mix = sanitize_audio(bloom_mix).clamp(0.0, 1.0);
+        if !self.prepare_active(amt, mix, mode) {
+            return;
+        }
+        let fade = (amt * 20.0).min(1.0);
+        match mode {
+            BloomMode::Room | BloomMode::Hall => {
+                self.process_mode_block::<false, false, false>(frames, mix, fade);
+            }
+            BloomMode::Smile => {
+                self.process_mode_block::<true, false, true>(frames, mix, fade);
+            }
+            BloomMode::Shimmer => {
+                self.process_mode_block::<false, true, false>(frames, mix, fade);
+            }
+        }
+        self.flush_block_states();
+    }
+
+    #[inline(always)]
+    fn process_mode_block<const HAS_DIFF: bool, const HAS_SHIMMER: bool, const HAS_DUCK: bool>(
+        &mut self,
+        frames: &mut [[f32; 2]],
+        mix: f32,
+        fade: f32,
+    ) {
+        let profile = self.cached_profile;
+        let mut diff_buf = [[0.0_f32; 2]; 64];
+        let mut offset = 0;
+        while offset < frames.len() {
+            let n = (frames.len() - offset).min(64);
+            let chunk = &mut frames[offset..offset + n];
+
+            for (i, frame) in chunk.iter().enumerate() {
+                diff_buf[i] = self.process_pre_diffusion::<HAS_DIFF, false>(*frame, &profile);
+            }
+
+            for (i, frame) in chunk.iter_mut().enumerate() {
+                let dry = *frame;
+                let tail = self.process_fdn_step::<HAS_SHIMMER, false>(diff_buf[i], &profile);
+                let duck = self.update_duck_gain::<HAS_DUCK, false>(dry, profile.duck_strength);
+                let wet_scale = profile.wet_level * fade * duck;
+                let wet = [dry[0] + tail[0] * wet_scale, dry[1] + tail[1] * wet_scale];
+                *frame = [
+                    dry[0] + mix * (wet[0] - dry[0]),
+                    dry[1] + mix * (wet[1] - dry[1]),
+                ];
+            }
+
+            offset += n;
+        }
+    }
+
+    fn flush_block_states(&mut self) {
+        for i in 0..NUM_FDN_CHANNELS {
+            self.fdn_lp[i] = flush_subnormal(self.fdn_lp[i]);
+            self.fdn_hp_lp[i] = flush_subnormal(self.fdn_hp_lp[i]);
+        }
+        self.shimmer.lp[0] = flush_subnormal(self.shimmer.lp[0]);
+        self.shimmer.lp[1] = flush_subnormal(self.shimmer.lp[1]);
+        self.duck_env = flush_subnormal(self.duck_env);
+        for ch in &mut self.allpass {
+            for stage in ch {
+                stage.flush_states();
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn prepare_active(&mut self, amt: f32, mix: f32, mode: BloomMode) -> bool {
         if amt <= BYPASS_THRESHOLD || mix <= BYPASS_THRESHOLD {
             if self.was_active {
                 self.reset();
             }
-            return input;
+            return false;
         }
         self.was_active = true;
 
-        let in_l = sanitize_audio(input[0]);
-        let in_r = sanitize_audio(input[1]);
-        let profile = self.mode_profile(mode, amt);
+        if !self.cache_valid || (amt - self.cached_amt).abs() > 1e-4 || mode != self.cached_mode {
+            self.cached_profile = self.mode_profile(mode, amt);
+            self.cached_amt = amt;
+            self.cached_mode = mode;
+            self.cache_valid = true;
+        }
+        true
+    }
 
-        let diffused = self.process_pre_diffusion([in_l, in_r], &profile);
-        let tail = self.process_fdn_step(diffused, &profile);
-        let duck = self.update_duck_gain([in_l, in_r], profile.duck_strength);
+    #[inline(always)]
+    fn process_active_frame<
+        const HAS_DIFF: bool,
+        const HAS_SHIMMER: bool,
+        const HAS_DUCK: bool,
+        const FLUSH: bool,
+    >(
+        &mut self,
+        input: [f32; 2],
+        mix: f32,
+        fade: f32,
+    ) -> [f32; 2] {
+        let in_l = if FLUSH {
+            sanitize_audio(input[0])
+        } else {
+            input[0]
+        };
+        let in_r = if FLUSH {
+            sanitize_audio(input[1])
+        } else {
+            input[1]
+        };
+        let profile = self.cached_profile;
 
-        let fade = (amt / 0.05).min(1.0);
+        let diffused = self.process_pre_diffusion::<HAS_DIFF, FLUSH>([in_l, in_r], &profile);
+        let tail = self.process_fdn_step::<HAS_SHIMMER, FLUSH>(diffused, &profile);
+        let duck = self.update_duck_gain::<HAS_DUCK, FLUSH>([in_l, in_r], profile.duck_strength);
+
         let wet_scale = profile.wet_level * fade * duck;
         let wet = [in_l + tail[0] * wet_scale, in_r + tail[1] * wet_scale];
 
@@ -430,8 +676,7 @@ impl Bloom {
         if scalar_sub || self.shimmer.has_subnormals() {
             return true;
         }
-        if self.pre_delay.iter().any(RingDelay::has_subnormals)
-            || self.fdn_delays.iter().any(RingDelay::has_subnormals)
+        if self.pre_delay.iter().any(RingDelay::has_subnormals) || self.fdn_delays.has_subnormals()
         {
             return true;
         }
@@ -443,11 +688,15 @@ impl Bloom {
 
     /// Returns the maximum absolute magnitude across all internal buffers and scalar states.
     pub fn max_state(&self) -> f32 {
-        let mut m = self.duck_env.abs().max(self.shimmer.max_abs());
+        let mut m = self
+            .duck_env
+            .abs()
+            .max(self.shimmer.max_abs())
+            .max(self.fdn_delays.max_abs());
         for &v in self.fdn_lp.iter().chain(self.fdn_hp_lp.iter()) {
             m = m.max(v.abs());
         }
-        for d in self.pre_delay.iter().chain(self.fdn_delays.iter()) {
+        for d in &self.pre_delay {
             m = m.max(d.max_abs());
         }
         for stage in self.allpass.iter().flatten() {
@@ -534,78 +783,102 @@ impl Bloom {
         }
     }
 
-    #[inline]
-    fn process_pre_diffusion(&mut self, input: [f32; 2], profile: &ModeProfile) -> [f32; 2] {
+    #[inline(always)]
+    fn process_pre_diffusion<const HAS_DIFF: bool, const FLUSH: bool>(
+        &mut self,
+        input: [f32; 2],
+        profile: &ModeProfile,
+    ) -> [f32; 2] {
         let tap_l = self.pre_delay[0].read_int(profile.pre_delay_samples[0]);
         let tap_r = self.pre_delay[1].read_int(profile.pre_delay_samples[1]);
 
-        // Cross-coupled stereo delay diffusion for Smile; clean pre-delay otherwise.
-        let write_l = input[0] + profile.stereo_diff_fb * tap_r;
-        let write_r = input[1] + profile.stereo_diff_fb * tap_l;
-        self.pre_delay[0].push(write_l);
-        self.pre_delay[1].push(write_r);
-
-        let d_l = if profile.stereo_diff_fb > 0.0 {
-            0.5 * input[0] + 0.7 * tap_l
+        if HAS_DIFF && profile.stereo_diff_fb > 0.0 {
+            self.pre_delay[0].push::<FLUSH>(input[0] + profile.stereo_diff_fb * tap_r);
+            self.pre_delay[1].push::<FLUSH>(input[1] + profile.stereo_diff_fb * tap_l);
+            let d_l = 0.5 * input[0] + 0.7 * tap_l;
+            let d_r = 0.5 * input[1] + 0.7 * tap_r;
+            let ap_l0 = self.allpass[0][0].process::<FLUSH>(d_l, profile.allpass_g);
+            let ap_l = self.allpass[0][1].process::<FLUSH>(ap_l0, profile.allpass_g);
+            let ap_r0 = self.allpass[1][0].process::<FLUSH>(d_r, profile.allpass_g);
+            let ap_r = self.allpass[1][1].process::<FLUSH>(ap_r0, profile.allpass_g);
+            [ap_l, ap_r]
         } else {
-            tap_l
-        };
-        let d_r = if profile.stereo_diff_fb > 0.0 {
-            0.5 * input[1] + 0.7 * tap_r
-        } else {
-            tap_r
-        };
-
-        let ap_l0 = self.allpass[0][0].process(d_l, profile.allpass_g);
-        let ap_l = self.allpass[0][1].process(ap_l0, profile.allpass_g);
-        let ap_r0 = self.allpass[1][0].process(d_r, profile.allpass_g);
-        let ap_r = self.allpass[1][1].process(ap_r0, profile.allpass_g);
-        [ap_l, ap_r]
+            self.pre_delay[0].push::<FLUSH>(input[0]);
+            self.pre_delay[1].push::<FLUSH>(input[1]);
+            let ap_l0 = self.allpass[0][0].process::<FLUSH>(tap_l, profile.allpass_g);
+            let ap_l = self.allpass[0][1].process::<FLUSH>(ap_l0, profile.allpass_g);
+            let ap_r0 = self.allpass[1][0].process::<FLUSH>(tap_r, profile.allpass_g);
+            let ap_r = self.allpass[1][1].process::<FLUSH>(ap_r0, profile.allpass_g);
+            [ap_l, ap_r]
+        }
     }
 
-    #[inline]
-    fn process_fdn_step(&mut self, diffused: [f32; 2], profile: &ModeProfile) -> [f32; 2] {
+    #[inline(always)]
+    fn process_fdn_step<const HAS_SHIMMER: bool, const FLUSH: bool>(
+        &mut self,
+        diffused: [f32; 2],
+        profile: &ModeProfile,
+    ) -> [f32; 2] {
         let (sin_a, cos_a) = self.lfo_a.advance();
         let (sin_b, cos_b) = self.lfo_b.advance();
         let mods = [sin_a, cos_a, -sin_a, -cos_a, sin_b, cos_b, -sin_b, -cos_b];
 
-        let mut tap_out = [0.0_f32; NUM_FDN_CHANNELS];
+        let mut delay_lens = [0.0_f32; NUM_FDN_CHANNELS];
         for i in 0..NUM_FDN_CHANNELS {
-            let delay_len =
+            delay_lens[i] =
                 self.fdn_base_samples[i] * profile.delay_scale + profile.mod_depth * mods[i];
-            tap_out[i] = self.fdn_delays[i].read_linear(delay_len);
         }
+        let tap_out = self.fdn_delays.read_linear_all(delay_lens);
 
         let mixed = hadamard8(tap_out);
 
         let mut damped = [0.0_f32; NUM_FDN_CHANNELS];
         for i in 0..NUM_FDN_CHANNELS {
-            let lp =
-                flush_subnormal(self.fdn_lp[i] + profile.lp_coeff * (mixed[i] - self.fdn_lp[i]));
+            let next_lp = self.fdn_lp[i] + profile.lp_coeff * (mixed[i] - self.fdn_lp[i]);
+            let lp = if FLUSH {
+                flush_subnormal(next_lp)
+            } else {
+                next_lp
+            };
             self.fdn_lp[i] = lp;
-            let hp_lp =
-                flush_subnormal(self.fdn_hp_lp[i] + profile.hp_coeff * (lp - self.fdn_hp_lp[i]));
+            let next_hp = self.fdn_hp_lp[i] + profile.hp_coeff * (lp - self.fdn_hp_lp[i]);
+            let hp_lp = if FLUSH {
+                flush_subnormal(next_hp)
+            } else {
+                next_hp
+            };
             self.fdn_hp_lp[i] = hp_lp;
             damped[i] = lp - hp_lp;
         }
 
-        let fb_vec = self.apply_shimmer_feedback(damped, profile);
+        let fb_vec = if HAS_SHIMMER {
+            self.apply_shimmer_feedback::<FLUSH>(damped, profile)
+        } else {
+            damped
+        };
 
         // Inject stereo input evenly across even (L) and odd (R) FDN channels.
         let in_l = diffused[0] * 0.5;
         let in_r = diffused[1] * 0.5;
-        for (i, &fb_val) in fb_vec.iter().enumerate() {
-            let inj = if i % 2 == 0 { in_l } else { in_r };
-            self.fdn_delays[i].push(inj + profile.fb_gain * fb_val);
-        }
+        let g = profile.fb_gain;
+        self.fdn_delays.push::<FLUSH>([
+            in_l + g * fb_vec[0],
+            in_r + g * fb_vec[1],
+            in_l + g * fb_vec[2],
+            in_r + g * fb_vec[3],
+            in_l + g * fb_vec[4],
+            in_r + g * fb_vec[5],
+            in_l + g * fb_vec[6],
+            in_r + g * fb_vec[7],
+        ]);
 
         let wet_l = 0.5 * (tap_out[0] - tap_out[2] + tap_out[4] - tap_out[6]);
         let wet_r = 0.5 * (tap_out[1] - tap_out[3] + tap_out[5] - tap_out[7]);
         [wet_l, wet_r]
     }
 
-    #[inline]
-    fn apply_shimmer_feedback(
+    #[inline(always)]
+    fn apply_shimmer_feedback<const FLUSH: bool>(
         &mut self,
         damped: [f32; NUM_FDN_CHANNELS],
         profile: &ModeProfile,
@@ -618,7 +891,9 @@ impl Bloom {
             0.5 * (damped[0] + damped[2] + damped[4] + damped[6]),
             0.5 * (damped[1] + damped[3] + damped[5] + damped[7]),
         ];
-        let sh_out = self.shimmer.process(sh_in, profile.shimmer_lp_coeff);
+        let sh_out = self
+            .shimmer
+            .process::<FLUSH>(sh_in, profile.shimmer_lp_coeff);
 
         let s = profile.shimmer_blend;
         let inv_s = 1.0 - s;
@@ -633,16 +908,21 @@ impl Bloom {
         out
     }
 
-    #[inline]
-    fn update_duck_gain(&mut self, input: [f32; 2], strength: f32) -> f32 {
+    #[inline(always)]
+    fn update_duck_gain<const HAS_DUCK: bool, const FLUSH: bool>(
+        &mut self,
+        input: [f32; 2],
+        strength: f32,
+    ) -> f32 {
         let level = input[0].abs().max(input[1].abs());
         let coeff = if level > self.duck_env {
             self.duck_att_coeff
         } else {
             self.duck_rel_coeff
         };
-        self.duck_env = flush_subnormal(self.duck_env + coeff * (level - self.duck_env));
-        if strength <= 0.0 {
+        let next = self.duck_env + coeff * (level - self.duck_env);
+        self.duck_env = if FLUSH { flush_subnormal(next) } else { next };
+        if !HAS_DUCK || strength <= 0.0 {
             return 1.0;
         }
         1.0 / (1.0 + 4.5 * self.duck_env * strength)

@@ -3,7 +3,7 @@
 
 use core::f32::consts::PI;
 
-use crate::denormal::{flush_subnormal, sanitize_audio};
+use crate::denormal::{fast_tanh, flush_subnormal, sanitize_audio};
 use crate::svf::{SvfCoeffs, TptSvf};
 
 /// Character mode for the procedural noise floor.
@@ -134,70 +134,125 @@ impl NoiseChannel {
     }
 
     #[inline(always)]
-    fn next_sample(&mut self, mode: NoiseMode, coeffs: &NoiseProfileCoeffs) -> f32 {
+    fn next_sample<const MODE: u8, const FLUSH: bool>(
+        &mut self,
+        coeffs: &NoiseProfileCoeffs,
+    ) -> f32 {
         // Paul Kellet economy pink noise approximation.
         let white = self.next_white();
-        self.b0 = flush_subnormal(0.997_65 * self.b0 + white * 0.099_046);
-        self.b1 = flush_subnormal(0.963_00 * self.b1 + white * 0.296_516_4);
-        self.b2 = flush_subnormal(0.570_00 * self.b2 + white * 1.052_691_3);
+        let next_b0 = 0.997_65 * self.b0 + white * 0.099_046;
+        let next_b1 = 0.963_00 * self.b1 + white * 0.296_516_4;
+        let next_b2 = 0.570_00 * self.b2 + white * 1.052_691_3;
+        if FLUSH {
+            self.b0 = flush_subnormal(next_b0);
+            self.b1 = flush_subnormal(next_b1);
+            self.b2 = flush_subnormal(next_b2);
+        } else {
+            self.b0 = next_b0;
+            self.b1 = next_b1;
+            self.b2 = next_b2;
+        }
         let pink = (self.b0 + self.b1 + self.b2 + white * 0.1848) * 0.14;
 
-        let (raw, hp_r, lp_coeff) = match mode {
-            NoiseMode::Tape => {
-                self.reset_vinyl_states();
+        let (raw, hp_r, lp_coeff) = match MODE {
+            0 => {
+                // Tape
                 let hiss = pink * 0.90 + white * 0.04;
-                let biased = (hiss * 1.4).tanh() * 0.85;
+                let biased = fast_tanh(hiss * 1.4) * 0.85;
                 (biased, coeffs.tape_hp_r, coeffs.tape_lp)
             }
-            NoiseMode::Vinyl => {
-                let rumble = self.next_rumble(white, coeffs.rumble_hp_r, coeffs.rumble_lp);
-                let crackle =
-                    self.next_crackle(coeffs.crackle_prob, coeffs.crackle_decay, coeffs.crackle_lp);
+            1 => {
+                // Vinyl
+                let rumble = self.next_rumble::<FLUSH>(white, coeffs.rumble_hp_r, coeffs.rumble_lp);
+                let crackle = self.next_crackle::<FLUSH>(
+                    coeffs.crackle_prob,
+                    coeffs.crackle_decay,
+                    coeffs.crackle_lp,
+                );
                 (
                     pink * 0.85 + rumble + crackle,
                     coeffs.vinyl_hp_r,
                     coeffs.vinyl_lp,
                 )
             }
-            NoiseMode::Pink => {
-                self.reset_vinyl_states();
-                (pink * 1.10, coeffs.pink_hp_r, coeffs.pink_lp)
-            }
-            NoiseMode::Muff => {
-                self.reset_vinyl_states();
-                (pink * 1.05, coeffs.muff_hp_r, coeffs.muff_lp)
-            }
+            2 => (pink * 1.10, coeffs.pink_hp_r, coeffs.pink_lp), // Pink
+            _ => (pink * 1.05, coeffs.muff_hp_r, coeffs.muff_lp), // Muff
         };
 
-        let hp = flush_subnormal(raw - self.hp_x1 + hp_r * self.hp_y1);
+        let next_hp = raw - self.hp_x1 + hp_r * self.hp_y1;
+        let hp = if FLUSH {
+            flush_subnormal(next_hp)
+        } else {
+            next_hp
+        };
         self.hp_x1 = raw;
         self.hp_y1 = hp;
-        self.lp = flush_subnormal(self.lp + lp_coeff * (hp - self.lp));
+        let next_lp = self.lp + lp_coeff * (hp - self.lp);
+        self.lp = if FLUSH {
+            flush_subnormal(next_lp)
+        } else {
+            next_lp
+        };
         self.lp
     }
 
     #[inline(always)]
-    fn next_rumble(&mut self, white: f32, hp_r: f32, lp_coeff: f32) -> f32 {
-        let r_hp = flush_subnormal(white - self.rumble_hp_x1 + hp_r * self.rumble_hp_y1);
+    fn next_rumble<const FLUSH: bool>(&mut self, white: f32, hp_r: f32, lp_coeff: f32) -> f32 {
+        let next_hp = white - self.rumble_hp_x1 + hp_r * self.rumble_hp_y1;
+        let r_hp = if FLUSH {
+            flush_subnormal(next_hp)
+        } else {
+            next_hp
+        };
         self.rumble_hp_x1 = white;
         self.rumble_hp_y1 = r_hp;
-        self.rumble_lp1 = flush_subnormal(self.rumble_lp1 + lp_coeff * (r_hp - self.rumble_lp1));
-        self.rumble_lp2 =
-            flush_subnormal(self.rumble_lp2 + lp_coeff * (self.rumble_lp1 - self.rumble_lp2));
+        let next_lp1 = self.rumble_lp1 + lp_coeff * (r_hp - self.rumble_lp1);
+        self.rumble_lp1 = if FLUSH {
+            flush_subnormal(next_lp1)
+        } else {
+            next_lp1
+        };
+        let next_lp2 = self.rumble_lp2 + lp_coeff * (self.rumble_lp1 - self.rumble_lp2);
+        self.rumble_lp2 = if FLUSH {
+            flush_subnormal(next_lp2)
+        } else {
+            next_lp2
+        };
         self.rumble_lp2 * 2.2
     }
 
     #[inline(always)]
-    fn next_crackle(&mut self, prob: f32, decay: f32, lp_coeff: f32) -> f32 {
+    fn next_crackle<const FLUSH: bool>(&mut self, prob: f32, decay: f32, lp_coeff: f32) -> f32 {
         if self.next_unit() < prob {
             let sign = if self.next_unit() < 0.5 { -1.0 } else { 1.0 };
             let amp = 0.06 + 0.15 * self.next_unit();
             self.crackle_env += sign * amp;
         }
-        self.crackle_lp =
-            flush_subnormal(self.crackle_lp + lp_coeff * (self.crackle_env - self.crackle_lp));
-        self.crackle_env = flush_subnormal(self.crackle_env * decay);
+        let next_lp = self.crackle_lp + lp_coeff * (self.crackle_env - self.crackle_lp);
+        let next_env = self.crackle_env * decay;
+        if FLUSH {
+            self.crackle_lp = flush_subnormal(next_lp);
+            self.crackle_env = flush_subnormal(next_env);
+        } else {
+            self.crackle_lp = next_lp;
+            self.crackle_env = next_env;
+        }
         self.crackle_lp
+    }
+
+    fn flush_states(&mut self) {
+        self.b0 = flush_subnormal(self.b0);
+        self.b1 = flush_subnormal(self.b1);
+        self.b2 = flush_subnormal(self.b2);
+        self.lp = flush_subnormal(self.lp);
+        self.hp_x1 = flush_subnormal(self.hp_x1);
+        self.hp_y1 = flush_subnormal(self.hp_y1);
+        self.rumble_hp_x1 = flush_subnormal(self.rumble_hp_x1);
+        self.rumble_hp_y1 = flush_subnormal(self.rumble_hp_y1);
+        self.rumble_lp1 = flush_subnormal(self.rumble_lp1);
+        self.rumble_lp2 = flush_subnormal(self.rumble_lp2);
+        self.crackle_env = flush_subnormal(self.crackle_env);
+        self.crackle_lp = flush_subnormal(self.crackle_lp);
     }
 
     fn state_values(&self) -> [f32; 12] {
@@ -305,11 +360,107 @@ impl Noise {
             return (wet, 0.0);
         }
         self.was_active = true;
+        if mode != NoiseMode::Vinyl {
+            self.channels[0].reset_vinyl_states();
+            self.channels[1].reset_vinyl_states();
+        }
+        if mode != NoiseMode::Muff {
+            self.muff_lpf.reset();
+        }
+        let effective_amt = amt * mix;
+        match mode {
+            NoiseMode::Tape => {
+                self.process_active_frame::<0, true>(wet, sidechain_input, effective_amt)
+            }
+            NoiseMode::Vinyl => {
+                self.process_active_frame::<1, true>(wet, sidechain_input, effective_amt)
+            }
+            NoiseMode::Pink => {
+                self.process_active_frame::<2, true>(wet, sidechain_input, effective_amt)
+            }
+            NoiseMode::Muff => {
+                self.process_active_frame::<3, true>(wet, sidechain_input, effective_amt)
+            }
+        }
+    }
 
+    #[inline(never)]
+    pub(crate) fn process_block(
+        &mut self,
+        wet_frames: &mut [[f32; 2]],
+        sidechain_frames: &[[f32; 2]],
+        noise_amt: f32,
+        noise_mix: f32,
+        mode: NoiseMode,
+    ) -> f32 {
+        let amt = noise_amt.clamp(0.0, 1.0);
+        let mix = noise_mix.clamp(0.0, 1.0);
+        if amt <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
+            if self.was_active {
+                self.reset();
+            }
+            return 0.0;
+        }
+        self.was_active = true;
+        if mode != NoiseMode::Vinyl {
+            self.channels[0].reset_vinyl_states();
+            self.channels[1].reset_vinyl_states();
+        }
+        if mode != NoiseMode::Muff {
+            self.muff_lpf.reset();
+        }
+        let effective_amt = amt * mix;
+        let max_act = match mode {
+            NoiseMode::Tape => {
+                self.run_mode_block::<0>(wet_frames, sidechain_frames, effective_amt)
+            }
+            NoiseMode::Vinyl => {
+                self.run_mode_block::<1>(wet_frames, sidechain_frames, effective_amt)
+            }
+            NoiseMode::Pink => {
+                self.run_mode_block::<2>(wet_frames, sidechain_frames, effective_amt)
+            }
+            NoiseMode::Muff => {
+                self.run_mode_block::<3>(wet_frames, sidechain_frames, effective_amt)
+            }
+        };
+        self.channels[0].flush_states();
+        self.channels[1].flush_states();
+        self.muff_lpf.flush_states();
+        max_act
+    }
+
+    #[inline(always)]
+    fn run_mode_block<const MODE: u8>(
+        &mut self,
+        wet_frames: &mut [[f32; 2]],
+        sidechain_frames: &[[f32; 2]],
+        effective_amt: f32,
+    ) -> f32 {
+        let mut max_act = 0.0_f32;
+        for (wet, &sc) in wet_frames.iter_mut().zip(sidechain_frames.iter()) {
+            let (out, act) = self.process_active_frame::<MODE, false>(*wet, sc, effective_amt);
+            *wet = out;
+            max_act = max_act.max(act);
+        }
+        max_act
+    }
+
+    #[inline(always)]
+    fn process_active_frame<const MODE: u8, const FLUSH: bool>(
+        &mut self,
+        wet: [f32; 2],
+        sidechain_input: [f32; 2],
+        effective_amt: f32,
+    ) -> ([f32; 2], f32) {
         // Track sidechain envelope (15 ms attack, 65 ms tau release -> decays in ~300-500 ms).
-        let level = sanitize_audio(sidechain_input[0])
-            .abs()
-            .max(sanitize_audio(sidechain_input[1]).abs());
+        let level = if FLUSH {
+            sanitize_audio(sidechain_input[0])
+                .abs()
+                .max(sanitize_audio(sidechain_input[1]).abs())
+        } else {
+            sidechain_input[0].abs().max(sidechain_input[1].abs())
+        };
         let coeff = if level > self.envelope {
             self.attack_coeff
         } else {
@@ -320,27 +471,37 @@ impl Noise {
             self.envelope = 0.0;
         }
 
-        let effective_amt = amt * mix;
         let env_gain = (self.envelope * 1.8).min(1.0);
         let gain = 0.06 * effective_amt * env_gain;
 
-        let n_l = self.channels[0].next_sample(mode, &self.coeffs);
-        let n_r = self.channels[1].next_sample(mode, &self.coeffs);
-        let [n_l, n_r] = if mode == NoiseMode::Muff {
-            self.muff_lpf.process([n_l, n_r], self.muff_coeffs)
+        let n_l = self.channels[0].next_sample::<MODE, FLUSH>(&self.coeffs);
+        let n_r = self.channels[1].next_sample::<MODE, FLUSH>(&self.coeffs);
+        let [n_l, n_r] = if MODE == 3 {
+            if FLUSH {
+                self.muff_lpf.process([n_l, n_r], self.muff_coeffs)
+            } else {
+                self.muff_lpf.process_no_flush([n_l, n_r], self.muff_coeffs)
+            }
         } else {
-            self.muff_lpf.reset();
             [n_l, n_r]
         };
 
-        let raw_l = sanitize_audio(wet[0]) + n_l * gain;
-        let raw_r = sanitize_audio(wet[1]) + n_r * gain;
+        let raw_l = if FLUSH {
+            sanitize_audio(wet[0])
+        } else {
+            wet[0]
+        } + n_l * gain;
+        let raw_r = if FLUSH {
+            sanitize_audio(wet[1])
+        } else {
+            wet[1]
+        } + n_r * gain;
 
         // Gentle micro-saturation on summing for organic mix glue.
         let sat = 0.06 * effective_amt;
         let out = [
-            raw_l * (1.0 - sat) + sat * raw_l.tanh(),
-            raw_r * (1.0 - sat) + sat * raw_r.tanh(),
+            raw_l * (1.0 - sat) + sat * fast_tanh(raw_l),
+            raw_r * (1.0 - sat) + sat * fast_tanh(raw_r),
         ];
         (out, effective_amt * env_gain)
     }

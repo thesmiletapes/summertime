@@ -1,6 +1,6 @@
 //! Air module: unipolar dynamic HF exciter (`Fresh`, `Silk`) and warm coloring LPF (`Muff`).
 
-use crate::denormal::sanitize_audio;
+use crate::denormal::{fast_tanh, sanitize_audio};
 use crate::dynamics::SoftKneeCompressor;
 use crate::svf::{SvfCoeffs, TptSvf};
 
@@ -82,6 +82,16 @@ pub struct Air {
     muff_coeffs: SvfCoeffs,
     last_air: f32,
     active_mode: Option<AirMode>,
+    cached_inv_drive_mid: f32,
+    cached_inv_drive_high: f32,
+    cached_drive_mid: f32,
+    cached_drive_high: f32,
+    cached_makeup_db: f32,
+    cached_wet_gain: f32,
+    cached_muff_drive: f32,
+    cached_muff_inv_drive: f32,
+    cached_muff_blend: f32,
+    cached_muff_fade: f32,
 }
 
 impl Air {
@@ -105,6 +115,16 @@ impl Air {
             muff_coeffs: SvfCoeffs::lowpass(18_000.0, 0.75, sr),
             last_air: -1.0,
             active_mode: None,
+            cached_inv_drive_mid: 1.0,
+            cached_inv_drive_high: 1.0,
+            cached_drive_mid: 1.0,
+            cached_drive_high: 1.0,
+            cached_makeup_db: 0.0,
+            cached_wet_gain: 0.0,
+            cached_muff_drive: 1.0,
+            cached_muff_inv_drive: 1.0,
+            cached_muff_blend: 0.0,
+            cached_muff_fade: 0.0,
         }
     }
 
@@ -135,16 +155,8 @@ impl Air {
     pub fn process(&mut self, input: [f32; 2], air: f32, air_mix: f32, mode: AirMode) -> [f32; 2] {
         let a = sanitize_audio(air).clamp(0.0, 1.0);
         let mix = sanitize_audio(air_mix).clamp(0.0, 1.0);
-        if a <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
-            if self.active_mode.is_some() {
-                self.reset();
-            }
+        if !self.prepare_active(a, mix, mode) {
             return input;
-        }
-
-        if self.active_mode != Some(mode) {
-            self.reset();
-            self.active_mode = Some(mode);
         }
 
         let clean = [sanitize_audio(input[0]), sanitize_audio(input[1])];
@@ -164,49 +176,180 @@ impl Air {
         }
     }
 
-    #[inline]
-    fn process_exciter(&mut self, input: [f32; 2], a: f32, profile: &ExciterProfile) -> [f32; 2] {
-        let base = if profile.apply_clarity_dip {
-            if (a - self.last_air).abs() > 1e-4 {
-                self.silk_dip_coeffs = SvfCoeffs::bell(280.0, 0.85, -1.8 * a, self.sample_rate);
-                self.last_air = a;
+    #[inline(never)]
+    pub(crate) fn process_block(
+        &mut self,
+        frames: &mut [[f32; 2]],
+        air: f32,
+        air_mix: f32,
+        mode: AirMode,
+    ) {
+        let a = sanitize_audio(air).clamp(0.0, 1.0);
+        let mix = sanitize_audio(air_mix).clamp(0.0, 1.0);
+        if !self.prepare_active(a, mix, mode) {
+            return;
+        }
+
+        match mode {
+            AirMode::Fresh => {
+                self.prepare_exciter_params(a, &FRESH_PROFILE);
+                for frame in frames.iter_mut() {
+                    let clean = *frame;
+                    let wet = self.process_exciter_cached::<false>(clean, a, &FRESH_PROFILE);
+                    *frame = if mix >= 1.0 {
+                        wet
+                    } else {
+                        [
+                            clean[0] + mix * (wet[0] - clean[0]),
+                            clean[1] + mix * (wet[1] - clean[1]),
+                        ]
+                    };
+                }
+                self.mid_air.flush_states();
+                self.high_air.flush_states();
+                self.post_hpf.flush_states();
+                self.hf_comp.flush_states();
             }
-            self.tone_eq.process(input, self.silk_dip_coeffs)
+            AirMode::Silk => {
+                self.prepare_exciter_params(a, &SILK_PROFILE);
+                for frame in frames.iter_mut() {
+                    let clean = *frame;
+                    let wet = self.process_exciter_cached::<false>(clean, a, &SILK_PROFILE);
+                    *frame = if mix >= 1.0 {
+                        wet
+                    } else {
+                        [
+                            clean[0] + mix * (wet[0] - clean[0]),
+                            clean[1] + mix * (wet[1] - clean[1]),
+                        ]
+                    };
+                }
+                self.tone_eq.flush_states();
+                self.mid_air.flush_states();
+                self.high_air.flush_states();
+                self.post_hpf.flush_states();
+                self.hf_comp.flush_states();
+            }
+            AirMode::Muff => {
+                self.prepare_muff_params(a);
+                for frame in frames.iter_mut() {
+                    let clean = *frame;
+                    let wet = self.process_muff_cached::<false>(clean);
+                    *frame = if mix >= 1.0 {
+                        wet
+                    } else {
+                        [
+                            clean[0] + mix * (wet[0] - clean[0]),
+                            clean[1] + mix * (wet[1] - clean[1]),
+                        ]
+                    };
+                }
+                self.muff_lpf.flush_states();
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn prepare_active(&mut self, a: f32, mix: f32, mode: AirMode) -> bool {
+        if a <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
+            if self.active_mode.is_some() {
+                self.reset();
+            }
+            return false;
+        }
+
+        if self.active_mode != Some(mode) {
+            self.reset();
+            self.active_mode = Some(mode);
+        }
+        true
+    }
+
+    #[inline(always)]
+    fn prepare_exciter_params(&mut self, a: f32, profile: &ExciterProfile) {
+        if (a - self.last_air).abs() > 1e-4 {
+            if profile.apply_clarity_dip {
+                self.silk_dip_coeffs = SvfCoeffs::bell(280.0, 0.85, -1.8 * a, self.sample_rate);
+            }
+            self.cached_drive_mid = 1.0 + profile.drive_mid_span * a;
+            self.cached_drive_high = 1.0 + profile.drive_high_span * a;
+            self.cached_inv_drive_mid = 1.0 / self.cached_drive_mid;
+            self.cached_inv_drive_high = 1.0 / self.cached_drive_high;
+            self.cached_makeup_db = profile.makeup_span_db * a;
+            self.cached_wet_gain = profile.wet_scale * a;
+            self.last_air = a;
+        }
+        self.hf_comp.set_params(
+            profile.thresh_db,
+            profile.ratio,
+            profile.knee_db,
+            profile.attack_ms,
+            profile.release_ms,
+            self.cached_makeup_db,
+        );
+    }
+
+    #[inline(always)]
+    fn process_exciter(&mut self, input: [f32; 2], a: f32, profile: &ExciterProfile) -> [f32; 2] {
+        self.prepare_exciter_params(a, profile);
+        self.process_exciter_cached::<true>(input, a, profile)
+    }
+
+    #[inline(always)]
+    fn process_exciter_cached<const FLUSH: bool>(
+        &mut self,
+        input: [f32; 2],
+        a: f32,
+        profile: &ExciterProfile,
+    ) -> [f32; 2] {
+        let base = if profile.apply_clarity_dip {
+            if FLUSH {
+                self.tone_eq.process(input, self.silk_dip_coeffs)
+            } else {
+                self.tone_eq.process_no_flush(input, self.silk_dip_coeffs)
+            }
         } else {
             input
         };
 
-        let mid = self.mid_air.process(base, self.mid_coeffs);
-        let high = self.high_air.process(base, self.high_coeffs);
+        let mid = if FLUSH {
+            self.mid_air.process(base, self.mid_coeffs)
+        } else {
+            self.mid_air.process_no_flush(base, self.mid_coeffs)
+        };
+        let high = if FLUSH {
+            self.high_air.process(base, self.high_coeffs)
+        } else {
+            self.high_air.process_no_flush(base, self.high_coeffs)
+        };
 
-        let drive_mid = 1.0 + profile.drive_mid_span * a;
-        let drive_high = 1.0 + profile.drive_high_span * a;
+        let drive_mid = self.cached_drive_mid;
+        let drive_high = self.cached_drive_high;
+        let inv_drive_mid = self.cached_inv_drive_mid;
+        let inv_drive_high = self.cached_inv_drive_high;
 
         let hf_raw = [
             profile.mid_weight * mid[0] + profile.high_weight * high[0],
             profile.mid_weight * mid[1] + profile.high_weight * high[1],
         ];
         let excited_raw = [
-            profile.mid_weight * Self::excite_sample(mid[0], drive_mid)
-                + profile.high_weight * Self::excite_sample(high[0], drive_high),
-            profile.mid_weight * Self::excite_sample(mid[1], drive_mid)
-                + profile.high_weight * Self::excite_sample(high[1], drive_high),
+            profile.mid_weight * Self::excite_sample(mid[0], drive_mid, inv_drive_mid)
+                + profile.high_weight * Self::excite_sample(high[0], drive_high, inv_drive_high),
+            profile.mid_weight * Self::excite_sample(mid[1], drive_mid, inv_drive_mid)
+                + profile.high_weight * Self::excite_sample(high[1], drive_high, inv_drive_high),
         ];
 
-        let hf_clean = self.post_hpf.process(excited_raw, self.post_hpf_coeffs);
-        let hf_leveled = self.hf_comp.process(
-            hf_clean,
-            profile.thresh_db,
-            profile.ratio,
-            profile.knee_db,
-            profile.attack_ms,
-            profile.release_ms,
-            profile.makeup_span_db * a,
-        );
+        let hf_clean = if FLUSH {
+            self.post_hpf.process(excited_raw, self.post_hpf_coeffs)
+        } else {
+            self.post_hpf
+                .process_no_flush(excited_raw, self.post_hpf_coeffs)
+        };
+        let hf_leveled = self.hf_comp.process_cached::<FLUSH>(hf_clean);
 
         let gr_db = self.hf_comp.state_values()[1];
-        let deess = ((gr_db - 2.0) / 16.0).clamp(0.0, profile.deess_scale) * a;
-        let wet_gain = profile.wet_scale * a;
+        let deess = ((gr_db - 2.0) * 0.0625).clamp(0.0, profile.deess_scale) * a;
+        let wet_gain = self.cached_wet_gain;
 
         [
             base[0] - deess * hf_raw[0] + wet_gain * hf_leveled[0],
@@ -214,21 +357,48 @@ impl Air {
         ]
     }
 
-    #[inline]
-    fn process_muff(&mut self, input: [f32; 2], a: f32) -> [f32; 2] {
+    #[inline(always)]
+    fn prepare_muff_params(&mut self, a: f32) {
         if (a - self.last_air).abs() > 1e-4 {
             let cutoff = 18_000.0 * (900.0_f32 / 18_000.0).powf(a);
             let q = 0.75 + 0.35 * a;
             self.muff_coeffs = SvfCoeffs::lowpass(cutoff, q, self.sample_rate);
+            self.cached_muff_drive = 1.0 + 0.8 * a;
+            self.cached_muff_inv_drive = 1.0 / self.cached_muff_drive;
+            self.cached_muff_blend = 0.35 * a;
+            self.cached_muff_fade = (a / 0.05).min(1.0);
             self.last_air = a;
         }
+    }
 
+    #[inline(always)]
+    fn process_muff(&mut self, input: [f32; 2], a: f32) -> [f32; 2] {
+        self.prepare_muff_params(a);
+        self.process_muff_cached::<true>(input)
+    }
+
+    #[inline(always)]
+    fn process_muff_cached<const FLUSH: bool>(&mut self, input: [f32; 2]) -> [f32; 2] {
         let sat_in = [
-            Self::soft_muff_sat(input[0], a),
-            Self::soft_muff_sat(input[1], a),
+            Self::soft_muff_sat(
+                input[0],
+                self.cached_muff_drive,
+                self.cached_muff_inv_drive,
+                self.cached_muff_blend,
+            ),
+            Self::soft_muff_sat(
+                input[1],
+                self.cached_muff_drive,
+                self.cached_muff_inv_drive,
+                self.cached_muff_blend,
+            ),
         ];
-        let filtered = self.muff_lpf.process(sat_in, self.muff_coeffs);
-        let fade = (a / 0.05).min(1.0);
+        let filtered = if FLUSH {
+            self.muff_lpf.process(sat_in, self.muff_coeffs)
+        } else {
+            self.muff_lpf.process_no_flush(sat_in, self.muff_coeffs)
+        };
+        let fade = self.cached_muff_fade;
         if fade >= 1.0 {
             filtered
         } else {
@@ -240,16 +410,15 @@ impl Air {
     }
 
     #[inline(always)]
-    fn excite_sample(x: f32, drive: f32) -> f32 {
+    fn excite_sample(x: f32, drive: f32, inv_drive: f32) -> f32 {
         let u = x * drive;
-        (u + 0.25 * u * u).tanh() / drive
+        fast_tanh(u + 0.25 * u * u) * inv_drive
     }
 
     #[inline(always)]
-    fn soft_muff_sat(x: f32, a: f32) -> f32 {
-        let drive = 1.0 + 0.8 * a;
-        let sat = (x * drive).tanh() / drive;
-        x + (0.35 * a) * (sat - x)
+    fn soft_muff_sat(x: f32, drive: f32, inv_drive: f32, blend: f32) -> f32 {
+        let sat = fast_tanh(x * drive) * inv_drive;
+        x + blend * (sat - x)
     }
 
     /// Exposes all internal SVF and compressor states for subnormal verification tests.
