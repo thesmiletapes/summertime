@@ -130,13 +130,13 @@ impl NiceEguiApp for SummertimeEditor {
             left: 16,
             right: 16,
             top: 10,
-            bottom: 10,
+            bottom: 0,
         });
 
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ui, |ui| {
-                let bg_rect = ui.max_rect().expand2(egui::vec2(16.0, 10.0));
+                let bg_rect = ui.ctx().screen_rect();
                 let texture = ensure_paper_texture(ui.ctx(), &mut state.paper_texture);
                 paint_paper_background(ui.painter(), bg_rect, texture);
 
@@ -161,11 +161,13 @@ impl NiceEguiApp for SummertimeEditor {
                 any_module_active |= hero_module_active;
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(9.0);
                     let out_knob_state =
                         draw_footer(ui, &self.params.out_gain, &mut self.out_knob, &setter, dt);
                     interacting |= out_knob_state.interacting;
                     animating |= out_knob_state.animating;
-                    ui.add_space(8.0);
+                    ui.add_space(9.0);
                     draw_subtle_rule(ui);
                 });
             });
@@ -671,41 +673,45 @@ fn draw_footer(
         interacting: false,
     };
 
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::Label::new(egui::RichText::new("out").size(12.0).color(INK_PRIMARY))
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), OUT_KNOB_DIAMETER),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.add(
+                egui::Label::new(egui::RichText::new("out").size(12.0).color(INK_PRIMARY))
+                    .selectable(false),
+            );
+            ui.add_space(6.0);
+
+            out_result = draw_knob(
+                ui,
+                ui.make_persistent_id("out_gain"),
+                out_param,
+                setter,
+                out_knob,
+                OUT_KNOB_DIAMETER,
+                dt,
+                ACCENT_WARMTH.0,
+                ACCENT_AIR.1,
+            );
+
+            ui.add_space(6.0);
+            let readout = out_param.to_string().to_lowercase();
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(readout)
+                        .family(egui::FontFamily::Monospace)
+                        .size(11.5)
+                        .color(INK_SECONDARY),
+                )
                 .selectable(false),
-        );
-        ui.add_space(6.0);
+            );
 
-        out_result = draw_knob(
-            ui,
-            ui.make_persistent_id("out_gain"),
-            out_param,
-            setter,
-            out_knob,
-            OUT_KNOB_DIAMETER,
-            dt,
-            ACCENT_WARMTH.0,
-            ACCENT_AIR.1,
-        );
-
-        ui.add_space(6.0);
-        let readout = out_param.to_string().to_lowercase();
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(readout)
-                    .family(egui::FontFamily::Monospace)
-                    .size(11.5)
-                    .color(INK_SECONDARY),
-            )
-            .selectable(false),
-        );
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            draw_help_button(ui);
-        });
-    });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                draw_help_button(ui);
+            });
+        },
+    );
 
     out_result
 }
