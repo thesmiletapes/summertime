@@ -8,6 +8,7 @@ pub mod air;
 pub mod delay;
 pub mod denormal;
 pub mod dust;
+pub mod dynamics;
 pub mod noise;
 pub mod smoother;
 pub mod svf;
