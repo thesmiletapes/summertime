@@ -1,6 +1,7 @@
 mod editor;
 pub mod params;
 pub mod telemetry;
+mod ui_anim;
 mod ui_knob;
 mod ui_theme;
 
