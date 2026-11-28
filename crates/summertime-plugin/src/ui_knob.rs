@@ -296,7 +296,6 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui_theme::{ACCENT_BLUE, ACCENT_PINK};
 
     #[test]
     fn spring_converges_to_target_at_60fps() {
@@ -314,10 +313,12 @@ mod tests {
 
     #[test]
     fn gradient_lerp_interpolates_endpoints_and_midpoint() {
-        assert_eq!(lerp_color(ACCENT_PINK, ACCENT_BLUE, 0.0), ACCENT_PINK);
-        assert_eq!(lerp_color(ACCENT_PINK, ACCENT_BLUE, 1.0), ACCENT_BLUE);
+        let start = Color32::from_rgb(0xFF, 0xA8, 0xBC);
+        let end = Color32::from_rgb(0x90, 0xBF, 0xF9);
+        assert_eq!(lerp_color(start, end, 0.0), start);
+        assert_eq!(lerp_color(start, end, 1.0), end);
 
-        let mid = lerp_color(ACCENT_PINK, ACCENT_BLUE, 0.5);
+        let mid = lerp_color(start, end, 0.5);
         assert_eq!(mid, Color32::from_rgb(200, 180, 219));
     }
 }

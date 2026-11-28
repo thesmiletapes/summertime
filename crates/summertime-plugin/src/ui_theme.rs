@@ -27,12 +27,6 @@ pub const MINT_OK: Color32 = Color32::from_rgb(0x3B, 0xB2, 0x96);
 /// Vivid peach warning color for output clipping above 0.0 dBFS (`#EE895D`).
 pub const PEACH_CLIP: Color32 = Color32::from_rgb(0xEE, 0x89, 0x5D);
 
-/// Legacy gradient start accent pink (`#FFA8BC`).
-pub const ACCENT_PINK: Color32 = Color32::from_rgb(0xFF, 0xA8, 0xBC);
-
-/// Legacy gradient end accent blue (`#90BFF9`).
-pub const ACCENT_BLUE: Color32 = Color32::from_rgb(0x90, 0xBF, 0xF9);
-
 /// Module accent gradients `(start, end)`.
 pub const ACCENT_WARMTH: (Color32, Color32) = (
     Color32::from_rgb(0xF2, 0x8C, 0x6A),
