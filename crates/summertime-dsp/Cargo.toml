@@ -1,0 +1,11 @@
+[package]
+name = "summertime-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Rust lo-fi DSP core for summertime"
+
+[dependencies]
+
+[lints]
+workspace = true
