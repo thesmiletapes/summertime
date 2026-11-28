@@ -55,7 +55,7 @@ pub fn draw_knob(
     diameter: f32,
     dt: f32,
 ) -> KnobOutput {
-    let (rect, response) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::hover());
     let response = ui.interact(rect, id, Sense::click_and_drag());
 
     let mut wheel_active = false;
