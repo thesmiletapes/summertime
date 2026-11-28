@@ -464,6 +464,17 @@ fn run_demo_suite(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn release_fade(t: f32, duration: f32, fade_sec: f32) -> f32 {
+    let rem = duration - t;
+    if rem <= 0.0 {
+        0.0
+    } else if rem < fade_sec {
+        rem / fade_sec
+    } else {
+        1.0
+    }
+}
+
 fn synth_drums(sr: u32) -> (Vec<f32>, Vec<f32>) {
     let len = (sr as usize) * 3;
     let mut l = vec![0.0_f32; len];
@@ -480,7 +491,7 @@ fn synth_drums(sr: u32) -> (Vec<f32>, Vec<f32>) {
 
         // Kick on even beats
         if step % 2 == 0 && t < 0.25 {
-            let env = (-t * 14.0).exp();
+            let env = (-t * 14.0).exp() * release_fade(t, 0.25, 0.015);
             let freq = 48.0 + 110.0 * (-t * 35.0).exp();
             let kick = 0.72 * env * (TAU * freq * t).sin();
             sig_l += kick;
@@ -492,8 +503,10 @@ fn synth_drums(sr: u32) -> (Vec<f32>, Vec<f32>) {
             rng ^= rng >> 17;
             rng ^= rng << 5;
             let white = ((rng >> 8) as f32 / 8_388_608.0) - 1.0;
-            let snap = 0.45 * (-t * 22.0).exp() * white
-                + 0.30 * (-t * 18.0).exp() * (TAU * 185.0 * t).sin();
+            let fade = release_fade(t, 0.18, 0.015);
+            let snap = fade
+                * (0.45 * (-t * 22.0).exp() * white
+                    + 0.30 * (-t * 18.0).exp() * (TAU * 185.0 * t).sin());
             sig_l += snap * 0.95;
             sig_r += snap * 1.05;
         }
@@ -504,7 +517,7 @@ fn synth_drums(sr: u32) -> (Vec<f32>, Vec<f32>) {
             rng ^= rng >> 17;
             rng ^= rng << 5;
             let white = ((rng >> 8) as f32 / 8_388_608.0) - 1.0;
-            let hat = 0.18 * (-eighth * 75.0).exp() * white;
+            let hat = 0.18 * (-eighth * 75.0).exp() * release_fade(eighth, 0.06, 0.008) * white;
             sig_l += hat * 0.85;
             sig_r += hat * 1.15;
         }
@@ -521,9 +534,11 @@ fn synth_rhodes(sr: u32) -> (Vec<f32>, Vec<f32>) {
     let mut r = vec![0.0_f32; len];
     // Warm Fmaj9 chord (F3, A3, C4, E4, G4)
     let freqs = [174.61_f32, 220.0, 261.63, 329.63, 392.0];
+    let chord_len = (sr as usize) * 3 / 2;
+    let chord_dur = chord_len as f32 / sr as f32;
     for (i, (sl, sr_out)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
-        let t = (i % ((sr as usize) * 3 / 2)) as f32 / sr as f32;
-        let env = (1.0 - (-t * 80.0).exp()) * (-t * 1.6).exp();
+        let t = (i % chord_len) as f32 / sr as f32;
+        let env = (1.0 - (-t * 80.0).exp()) * (-t * 1.6).exp() * release_fade(t, chord_dur, 0.025);
         let mut sum_l = 0.0_f32;
         let mut sum_r = 0.0_f32;
         for (idx, &f) in freqs.iter().enumerate() {
@@ -545,11 +560,12 @@ fn synth_guitar(sr: u32) -> (Vec<f32>, Vec<f32>) {
     let mut r = vec![0.0_f32; len];
     let notes = [246.94_f32, 293.66, 369.99, 440.0, 493.88, 587.33];
     let step = (sr as usize) / 2;
+    let step_dur = step as f32 / sr as f32;
     for (i, (sl, sr_out)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
         let note_idx = (i / step) % notes.len();
         let t = (i % step) as f32 / sr as f32;
         let f = notes[note_idx];
-        let env = (1.0 - (-t * 120.0).exp()) * (-t * 4.0).exp();
+        let env = (1.0 - (-t * 120.0).exp()) * (-t * 4.0).exp() * release_fade(t, step_dur, 0.020);
         let pluck = 0.55 * (TAU * f * t).sin()
             + 0.25 * (TAU * f * 2.0 * t).sin() * (-t * 6.0).exp()
             + 0.14 * (TAU * f * 3.0 * t).sin() * (-t * 10.0).exp();
@@ -566,10 +582,11 @@ fn synth_bass(sr: u32) -> (Vec<f32>, Vec<f32>) {
     let mut r = vec![0.0_f32; len];
     let notes = [55.0_f32, 65.41, 73.42, 61.74];
     let step = (sr as usize) * 3 / 4;
+    let step_dur = step as f32 / sr as f32;
     for (i, (sl, sr_out)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
         let f = notes[(i / step) % notes.len()];
         let t = (i % step) as f32 / sr as f32;
-        let env = (1.0 - (-t * 90.0).exp()) * (-t * 2.2).exp();
+        let env = (1.0 - (-t * 90.0).exp()) * (-t * 2.2).exp() * release_fade(t, step_dur, 0.020);
         let tone = 0.65 * (TAU * f * t).sin()
             + 0.28 * (TAU * f * 2.0 * t).sin() * (-t * 4.5).exp()
             + 0.12 * (TAU * f * 3.0 * t).sin() * (-t * 8.0).exp();
