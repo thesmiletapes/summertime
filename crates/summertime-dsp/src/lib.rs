@@ -28,7 +28,7 @@ use warmth::Warmth;
 use wobble::Wobble;
 
 pub use noise::NoiseMode;
-pub use wobble::latency_samples_for_rate;
+pub use wobble::{latency_samples_for_rate, WobbleMode};
 
 /// Host-facing DSP parameter set for a single `process()` block.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -230,10 +230,10 @@ impl SummertimeDsp {
             let bypass_wet = self.smoothers.bypass_wet.advance();
 
             let wet = self.warmth.process(in_frame, w);
-            let wet = self.wobble.process(wet, wb);
+            let wet = self.wobble.process(wet, wb, 1.0, WobbleMode::Tape);
             let wet = self.dust.process(wet, d);
             let wet = self.air.process(wet, a);
-            let (wet, noise_lvl) = self.noise.process(wet, in_frame, n, params.noise_mode);
+            let (wet, noise_lvl) = self.noise.process(wet, in_frame, n, 1.0, params.noise_mode);
 
             let mixed = if mix >= 1.0 {
                 wet
