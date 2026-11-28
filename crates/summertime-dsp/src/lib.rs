@@ -5,6 +5,7 @@
 //! `      -> [Warmth] -> [Wobble] -> [Dust] -> [Air] -> [Noise] --^`
 
 pub mod air;
+pub mod bloom;
 pub mod delay;
 pub mod denormal;
 pub mod dust;
@@ -27,6 +28,7 @@ use smoother::Smoother;
 use warmth::Warmth;
 use wobble::Wobble;
 
+pub use bloom::BloomMode;
 pub use noise::NoiseMode;
 pub use wobble::{latency_samples_for_rate, WobbleMode};
 
