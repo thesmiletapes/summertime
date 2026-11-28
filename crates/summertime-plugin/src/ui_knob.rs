@@ -1,6 +1,6 @@
 use std::f32::consts::PI;
 
-use egui::{vec2, Color32, Id, Label, Pos2, RichText, Sense, Stroke, TextWrapMode, Tooltip, Ui};
+use egui::{vec2, Color32, FontId, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 use nice_plug::prelude::{FloatParam, Param, ParamSetter};
 
 use crate::ui_theme::{BG_PAPER, INK_PRIMARY, INK_SECONDARY, TRACK_BG};
@@ -137,23 +137,49 @@ pub fn draw_knob(
     );
 
     if response.hovered() || response.dragged() {
-        Tooltip::for_widget(&response).show(|tooltip_ui| {
-            tooltip_ui.add(
-                Label::new(
-                    RichText::new(param.to_string())
-                        .monospace()
-                        .size(11.0)
-                        .color(INK_PRIMARY),
-                )
-                .wrap_mode(TextWrapMode::Extend),
-            );
-        });
+        paint_readout_pill(ui, id, rect, &param.to_string());
     }
 
     KnobOutput {
         animating,
         interacting,
     }
+}
+
+fn paint_readout_pill(ui: &Ui, id: Id, knob_rect: Rect, text: &str) {
+    let pill_painter = ui
+        .ctx()
+        .layer_painter(LayerId::new(Order::Tooltip, id.with("pill")));
+    let galley = pill_painter.layout_no_wrap(text.to_owned(), FontId::monospace(11.0), INK_PRIMARY);
+    let pill_size = galley.size() + vec2(12.0, 6.0);
+    let screen = ui.ctx().content_rect();
+
+    let desired_min_x = knob_rect.center().x - pill_size.x * 0.5;
+    let min_x = desired_min_x.clamp(
+        screen.left() + 4.0,
+        (screen.right() - pill_size.x - 4.0).max(screen.left() + 4.0),
+    );
+    let desired_min_y = knob_rect.top() - 6.0 - pill_size.y;
+    let min_y = desired_min_y.clamp(
+        screen.top() + 4.0,
+        (screen.bottom() - pill_size.y - 4.0).max(screen.top() + 4.0),
+    );
+    let pill_rect = Rect::from_min_size(Pos2::new(min_x, min_y), pill_size);
+
+    pill_painter.rect_filled(
+        pill_rect.translate(vec2(0.0, 1.5)),
+        5.0,
+        Color32::from_rgba_unmultiplied(INK_PRIMARY.r(), INK_PRIMARY.g(), INK_PRIMARY.b(), 20),
+    );
+    pill_painter.rect(
+        pill_rect,
+        5.0,
+        BG_PAPER,
+        Stroke::new(1.0, TRACK_BG),
+        StrokeKind::Outside,
+    );
+    let text_pos = pill_rect.center() - galley.size() * 0.5;
+    pill_painter.galley(text_pos, galley, INK_PRIMARY);
 }
 
 fn paint_knob(

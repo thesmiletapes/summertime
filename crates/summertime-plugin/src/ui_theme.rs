@@ -1,6 +1,6 @@
 use egui::{
     Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily, Painter, Rect, Rgba,
-    TextureHandle, TextureOptions,
+    Shadow, Stroke, TextureHandle, TextureOptions, Theme, Visuals,
 };
 
 /// Warm summer paper background (`#F6F2EC`).
@@ -54,6 +54,30 @@ pub const ACCENT_BLOOM: (Color32, Color32) = (
 );
 
 const PAPER_TILE_SIZE: usize = 128;
+
+/// Installs embedded fonts, warm light visuals, and disables global label selection.
+pub fn install_theme(ctx: &Context) {
+    install_fonts(ctx);
+    ctx.set_theme(Theme::Light);
+    ctx.style_mut_of(Theme::Light, |style| {
+        style.interaction.selectable_labels = false;
+        let mut visuals = Visuals::light();
+        visuals.window_fill = BG_PAPER;
+        visuals.panel_fill = BG_PAPER;
+        visuals.extreme_bg_color = BG_CARD;
+        visuals.faint_bg_color = BG_CARD;
+        visuals.window_stroke = Stroke::new(1.0, TRACK_BG);
+        visuals.override_text_color = Some(INK_PRIMARY);
+        visuals.window_shadow = Shadow {
+            offset: [0, 2],
+            blur: 8,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(0x18, 0x18, 0x1B, 18),
+        };
+        visuals.popup_shadow = visuals.window_shadow;
+        style.visuals = visuals;
+    });
+}
 
 /// Installs embedded `Space Grotesk` (Proportional) and `JetBrains Mono` (Monospace) fonts.
 pub fn install_fonts(ctx: &Context) {
