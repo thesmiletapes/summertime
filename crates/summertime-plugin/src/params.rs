@@ -72,9 +72,9 @@ impl SummertimeHostParams {
             air: self.air.value(),
             noise: self.noise.value(),
             noise_mode: self.noise_mode.value().into(),
-            mix: self.mix.value(),
             out_gain_db: self.out_gain.value(),
             bypass: self.bypass.value(),
+            ..SummertimeParams::default()
         }
     }
 }

@@ -1,8 +1,9 @@
-//! Unit tests covering SLICE-01 criteria: DSP-01, DSP-02, SL1-TC-02..05.
+//! Unit tests covering SLICE-01 criteria: DSP-01, DSP-02, SL1-TC-02..06.
 
 use core::f32::consts::TAU;
 
 use super::*;
+use crate::svf::{SvfCoeffs, TptSvf};
 
 fn rms(samples: &[f32]) -> f32 {
     if samples.is_empty() {
@@ -24,67 +25,110 @@ fn dft_mag(samples: &[f32], freq_hz: f32, sample_rate: f32) -> f32 {
     ((re * re + im * im).sqrt() * 2.0 / n as f64) as f32
 }
 
+fn assert_all_states_non_subnormal(dsp: &SummertimeDsp, label: &str) {
+    for v in dsp.warmth.state_values() {
+        assert!(!v.is_subnormal(), "{label}: warmth state subnormal: {v:e}");
+    }
+    for v in dsp.dust.state_values() {
+        assert!(!v.is_subnormal(), "{label}: dust state subnormal: {v:e}");
+    }
+    for v in dsp.air.state_values() {
+        assert!(!v.is_subnormal(), "{label}: air state subnormal: {v:e}");
+    }
+    for v in dsp.wobble.state_values() {
+        assert!(!v.is_subnormal(), "{label}: wobble state subnormal: {v:e}");
+    }
+    for v in dsp.noise.state_values() {
+        assert!(!v.is_subnormal(), "{label}: noise state subnormal: {v:e}");
+    }
+    for v in dsp.bloom.state_values() {
+        assert!(!v.is_subnormal(), "{label}: bloom state subnormal: {v:e}");
+    }
+    assert!(
+        !dsp.bloom.has_subnormals(),
+        "{label}: bloom delay/allpass buffer contains subnormals"
+    );
+}
+
 #[test]
 fn dsp_01_no_subnormals_and_silence_convergence() {
     let sr = 48_000.0;
     let mut dsp = SummertimeDsp::new();
     dsp.prepare(sr, 512);
 
-    let params = SummertimeParams {
-        warmth: 0.85,
-        wobble: 0.35,
-        dust: 0.5,
-        air: 0.6,
-        noise: 0.8,
-        noise_mode: NoiseMode::Vinyl,
-        mix: 1.0,
-        out_gain_db: 0.0,
-        bypass: false,
-    };
-    dsp.snap_params(&params);
+    let mode_cases = [
+        (
+            "tape_room",
+            SummertimeParams {
+                warmth: 0.85,
+                warmth_mode: WarmthMode::Tape,
+                dust: 0.5,
+                dust_mode: DustMode::Mpc,
+                air: 0.6,
+                air_mode: AirMode::Fresh,
+                wobble: 0.35,
+                wobble_mode: WobbleMode::Tape,
+                noise: 0.8,
+                noise_mode: NoiseMode::Vinyl,
+                bloom: 0.85,
+                bloom_mode: BloomMode::Room,
+                ..SummertimeParams::default()
+            },
+        ),
+        (
+            "crunch_shimmer",
+            SummertimeParams {
+                warmth: 0.90,
+                warmth_mode: WarmthMode::Crunch,
+                dust: 0.70,
+                dust_mode: DustMode::Lofi,
+                air: 0.75,
+                air_mode: AirMode::Silk,
+                wobble: 0.55,
+                wobble_mode: WobbleMode::Warped,
+                noise: 0.85,
+                noise_mode: NoiseMode::Muff,
+                bloom: 0.95,
+                bloom_mode: BloomMode::Shimmer,
+                ..SummertimeParams::default()
+            },
+        ),
+    ];
 
-    // 1. Feed 0.25s of 1 kHz sine + impulse.
-    let active_len = (0.25 * sr) as usize;
-    let mut left: Vec<f32> = (0..active_len)
-        .map(|i| 0.5 * (TAU * 1000.0 * i as f32 / sr).sin())
-        .collect();
-    left[0] += 0.4;
-    let mut right = left.clone();
-    dsp.process(&mut left, &mut right, &params);
+    for (label, params) in mode_cases {
+        dsp.reset();
+        dsp.snap_params(&params);
 
-    // 2. Feed 2.0 seconds of exact zeros across 256-sample blocks.
-    let zero_blocks = (2.0 * sr) as usize / 256;
-    let mut z_l = vec![0.0_f32; 256];
-    let mut z_r = vec![0.0_f32; 256];
-    for _ in 0..zero_blocks {
-        z_l.fill(0.0);
-        z_r.fill(0.0);
-        dsp.process(&mut z_l, &mut z_r, &params);
-    }
+        // 1. Feed 0.25s of 1 kHz sine + impulse.
+        let active_len = (0.25 * sr) as usize;
+        let mut left: Vec<f32> = (0..active_len)
+            .map(|i| 0.5 * (TAU * 1000.0 * i as f32 / sr).sin())
+            .collect();
+        left[0] += 0.4;
+        let mut right = left.clone();
+        dsp.process(&mut left, &mut right, &params);
 
-    // Check zero subnormals in all internal states.
-    for v in dsp.warmth.state_values() {
-        assert!(!v.is_subnormal(), "warmth state subnormal: {v:e}");
-    }
-    for v in dsp.dust.state_values() {
-        assert!(!v.is_subnormal(), "dust state subnormal: {v:e}");
-    }
-    for v in dsp.air.state_values() {
-        assert!(!v.is_subnormal(), "air state subnormal: {v:e}");
-    }
-    for v in dsp.noise.state_values() {
-        assert!(!v.is_subnormal(), "noise state subnormal: {v:e}");
-    }
+        // 2. Feed 2.8 seconds of exact zeros across 256-sample blocks (covers Shimmer tail).
+        let zero_blocks = (2.8 * sr) as usize / 256;
+        let mut z_l = vec![0.0_f32; 256];
+        let mut z_r = vec![0.0_f32; 256];
+        for _ in 0..zero_blocks {
+            z_l.fill(0.0);
+            z_r.fill(0.0);
+            dsp.process(&mut z_l, &mut z_r, &params);
+        }
 
-    // Check output converged to exact 0.0.
-    let max_tail = z_l
-        .iter()
-        .chain(z_r.iter())
-        .fold(0.0_f32, |acc, &x| acc.max(x.abs()));
-    assert!(
-        max_tail <= 1e-6,
-        "output failed to converge to silence: max_tail={max_tail:e}"
-    );
+        assert_all_states_non_subnormal(&dsp, label);
+
+        let max_tail = z_l
+            .iter()
+            .chain(z_r.iter())
+            .fold(0.0_f32, |acc, &x| acc.max(x.abs()));
+        assert!(
+            max_tail <= 1e-6,
+            "{label}: output failed to converge to silence: max_tail={max_tail:e}"
+        );
+    }
 }
 
 #[test]
@@ -93,137 +137,283 @@ fn dsp_02_extreme_inputs_no_nan_inf_bounded_output() {
     let mut dsp = SummertimeDsp::new();
     dsp.prepare(sr, 512);
 
-    let params = SummertimeParams {
-        warmth: 1.0,
-        wobble: 1.0,
-        dust: 1.0,
-        air: 1.0,
-        noise: 1.0,
-        noise_mode: NoiseMode::Vinyl,
-        mix: 1.0,
-        out_gain_db: 12.0,
-        bypass: false,
-    };
-    dsp.snap_params(&params);
+    let mode_combos = [
+        (
+            WarmthMode::Tape,
+            DustMode::Mpc,
+            AirMode::Fresh,
+            WobbleMode::Wow,
+            NoiseMode::Tape,
+            BloomMode::Room,
+        ),
+        (
+            WarmthMode::Tube,
+            DustMode::Vinyl,
+            AirMode::Silk,
+            WobbleMode::Tape,
+            NoiseMode::Vinyl,
+            BloomMode::Hall,
+        ),
+        (
+            WarmthMode::Crunch,
+            DustMode::Lofi,
+            AirMode::Muff,
+            WobbleMode::Warped,
+            NoiseMode::Pink,
+            BloomMode::Smile,
+        ),
+        (
+            WarmthMode::Crunch,
+            DustMode::Lofi,
+            AirMode::Fresh,
+            WobbleMode::Warped,
+            NoiseMode::Muff,
+            BloomMode::Shimmer,
+        ),
+    ];
 
-    let mut left = vec![0.0_f32; 512];
-    let mut right = vec![0.0_f32; 512];
-    for i in 0..512 {
-        left[i] = match i % 5 {
-            0 => 10.0,
-            1 => -10.0,
-            2 => 1e-30,
-            3 => f32::NAN,
-            _ => f32::INFINITY,
+    for (warmth_mode, dust_mode, air_mode, wobble_mode, noise_mode, bloom_mode) in mode_combos {
+        dsp.reset();
+        let params = SummertimeParams {
+            warmth: 1.0,
+            warmth_mode,
+            warmth_mix: 1.0,
+            dust: 1.0,
+            dust_mode,
+            dust_mix: 1.0,
+            air: 1.0,
+            air_mode,
+            air_mix: 1.0,
+            wobble: 1.0,
+            wobble_mode,
+            wobble_mix: 1.0,
+            noise: 1.0,
+            noise_mode,
+            noise_mix: 1.0,
+            bloom: 1.0,
+            bloom_mode,
+            bloom_mix: 1.0,
+            out_gain_db: 12.0,
+            bypass: false,
         };
-        right[i] = if i % 2 == 0 { -10.0 } else { 10.0 };
-    }
+        dsp.snap_params(&params);
 
-    let telemetry = dsp.process(&mut left, &mut right, &params);
-    assert!(telemetry.out_peak.is_finite());
+        let mut left = vec![0.0_f32; 512];
+        let mut right = vec![0.0_f32; 512];
+        for i in 0..512 {
+            left[i] = match i % 6 {
+                0 => 10.0,
+                1 => -10.0,
+                2 => 1e-30,
+                3 => f32::NAN,
+                4 => f32::INFINITY,
+                _ => -1.5,
+            };
+            right[i] = if i % 2 == 0 { -10.0 } else { 10.0 };
+        }
 
-    for (&l, &r) in left.iter().zip(right.iter()) {
-        assert!(l.is_finite() && r.is_finite(), "non-finite output detected");
-        assert!(
-            l.abs() <= 1.16 && r.abs() <= 1.16,
-            "output exceeded limiter ceiling: {l}, {r}"
-        );
+        let telemetry = dsp.process(&mut left, &mut right, &params);
+        assert!(telemetry.out_peak.is_finite());
+
+        for (&l, &r) in left.iter().zip(right.iter()) {
+            assert!(
+                l.is_finite() && r.is_finite(),
+                "non-finite output detected in {bloom_mode:?}"
+            );
+            assert!(
+                l.abs() <= 1.16 && r.abs() <= 1.16,
+                "output exceeded limiter ceiling in {bloom_mode:?}: {l}, {r}"
+            );
+        }
     }
 }
 
 #[test]
-fn sl1_tc_02_pdc_alignment_across_sample_rates() {
+fn sl1_tc_02_pdc_alignment_and_wobble_no_comb() {
     for &sr in &[44_100.0_f32, 48_000.0, 96_000.0] {
         let mut dsp = SummertimeDsp::new();
         dsp.prepare(sr, 1024);
         let latency = dsp.latency_samples();
         assert!(latency > 0);
 
+        // 1. Clean bypass impulse alignment at exact PDC latency.
+        for &bypass_flag in &[false, true] {
+            dsp.reset();
+            let params = SummertimeParams {
+                warmth: if bypass_flag { 0.9 } else { 0.0 },
+                dust: if bypass_flag { 0.8 } else { 0.0 },
+                bloom: if bypass_flag { 0.7 } else { 0.0 },
+                bypass: bypass_flag,
+                ..SummertimeParams::default()
+            };
+            dsp.snap_params(&params);
+
+            let len = latency + 64;
+            let mut left = vec![0.0_f32; len];
+            let mut right = vec![0.0_f32; len];
+            left[0] = 1.0;
+            right[0] = -1.0;
+
+            dsp.process(&mut left, &mut right, &params);
+
+            for (i, (&l, &r)) in left.iter().zip(right.iter()).enumerate() {
+                if i == latency {
+                    assert!(
+                        (l - 1.0).abs() < 1e-6,
+                        "sr={sr} bypass={bypass_flag}: left impulse={l} at {i}"
+                    );
+                    assert!(
+                        (r + 1.0).abs() < 1e-6,
+                        "sr={sr} bypass={bypass_flag}: right impulse={r} at {i}"
+                    );
+                } else {
+                    assert!(
+                        l.abs() < 1e-6 && r.abs() < 1e-6,
+                        "sr={sr} bypass={bypass_flag}: echo at {i} (lat={latency}): l={l}, r={r}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. No comb-filter level dips on static 1 kHz sine at wobble=0.5, wobble_mix=0.5.
+    let sr = 48_000.0;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, 4096);
+    let latency = dsp.latency_samples();
+    let len = 4800;
+    let in_rms = 0.5 * core::f32::consts::FRAC_1_SQRT_2;
+
+    for &mode in &[WobbleMode::Wow, WobbleMode::Tape, WobbleMode::Warped] {
+        dsp.reset();
         let params = SummertimeParams {
-            wobble: 0.0,
-            mix: 0.5,
+            wobble: 0.5,
+            wobble_mode: mode,
+            wobble_mix: 0.5,
             ..SummertimeParams::default()
         };
         dsp.snap_params(&params);
 
-        let len = latency + 64;
-        let mut left = vec![0.0_f32; len];
-        let mut right = vec![0.0_f32; len];
-        left[0] = 1.0;
-        right[0] = -1.0;
-
+        let mut left: Vec<f32> = (0..len)
+            .map(|i| 0.5 * (TAU * 1000.0 * i as f32 / sr).sin())
+            .collect();
+        let mut right = left.clone();
         dsp.process(&mut left, &mut right, &params);
 
-        for (i, (&l, &r)) in left.iter().zip(right.iter()).enumerate() {
-            if i == latency {
-                assert!((l - 1.0).abs() < 1e-6, "sr={sr}: left impulse={l} at {i}");
-                assert!((r + 1.0).abs() < 1e-6, "sr={sr}: right impulse={r} at {i}");
-            } else {
-                assert!(
-                    l.abs() < 1e-6 && r.abs() < 1e-6,
-                    "sr={sr}: unexpected echo at sample {i} (latency={latency}): l={l}, r={r}"
-                );
-            }
-        }
+        let out_rms = rms(&left[latency + 256..]);
+        let diff_db = 20.0 * (out_rms / in_rms).log10();
+        assert!(
+            diff_db.abs() < 0.6,
+            "{mode:?}: unexpected comb-filter dip at wobble=0.5, mix=0.5: {diff_db:.3} dB"
+        );
     }
 }
 
 #[test]
-fn sl1_tc_03_warmth_bypass_harmonics_and_autogain() {
+fn sl1_tc_03_warmth_and_dust_modes() {
     let sr = 48_000.0;
     let mut dsp = SummertimeDsp::new();
     dsp.prepare(sr, 4096);
     let latency = dsp.latency_samples();
 
-    // 1. Bit-exact bypass when Warmth = 0.0 (accounting for PDC).
-    let bypass_params = SummertimeParams::default();
-    dsp.snap_params(&bypass_params);
+    // 1. Bit-exact bypass when warmth/dust <= 0.001 or *_mix <= 0.001.
     let len = 4096;
     let src: Vec<f32> = (0..len)
         .map(|i| 0.5 * (TAU * 1000.0 * i as f32 / sr).sin())
         .collect();
-    let mut l = src.clone();
-    let mut r = src.clone();
-    dsp.process(&mut l, &mut r, &bypass_params);
-    for i in latency..len {
-        assert_eq!(l[i], src[i - latency], "warmth=0.0 not bit-exact at {i}");
-        assert_eq!(r[i], src[i - latency], "warmth=0.0 not bit-exact at {i}");
+    for &bypass_case in &[
+        SummertimeParams::default(),
+        SummertimeParams {
+            warmth: 0.9,
+            warmth_mix: 0.001,
+            dust: 0.9,
+            dust_mix: 0.001,
+            ..SummertimeParams::default()
+        },
+        SummertimeParams {
+            warmth: 0.001,
+            warmth_mix: 1.0,
+            dust: 0.001,
+            dust_mix: 1.0,
+            ..SummertimeParams::default()
+        },
+    ] {
+        dsp.reset();
+        dsp.snap_params(&bypass_case);
+        let mut l = src.clone();
+        let mut r = src.clone();
+        dsp.process(&mut l, &mut r, &bypass_case);
+        for i in latency..len {
+            assert_eq!(l[i], src[i - latency], "expected bit-exact bypass at {i}");
+        }
     }
 
-    // 2. Warmth = 0.5 and 1.0: both even (2 kHz) and odd (3 kHz) harmonics + RMS within +-1.5 dB.
-    let dry_rms = rms(&src[1000..]);
-    for &warmth_val in &[0.5_f32, 1.0_f32] {
+    // 2. Warmth modes (Tape, Tube, Crunch): harmonics + RMS auto-gain within +-1.5 dB.
+    let dry_rms = rms(&src[1000..3880]);
+    for &mode in &[WarmthMode::Tape, WarmthMode::Tube, WarmthMode::Crunch] {
+        for &warmth_val in &[0.5_f32, 1.0_f32] {
+            dsp.reset();
+            let params = SummertimeParams {
+                warmth: warmth_val,
+                warmth_mode: mode,
+                ..SummertimeParams::default()
+            };
+            dsp.snap_params(&params);
+
+            let mut wl = src.clone();
+            let mut wr = src.clone();
+            dsp.process(&mut wl, &mut wr, &params);
+
+            let steady = &wl[1000..3880];
+            let h1 = dft_mag(steady, 1000.0, sr);
+            let h2 = dft_mag(steady, 2000.0, sr);
+            let h3 = dft_mag(steady, 3000.0, sr);
+            assert!(
+                h2 > h1 * 0.01 && h3 > h1 * 0.01,
+                "{mode:?} w={warmth_val}: missing harmonics (h1={h1}, h2={h2}, h3={h3})"
+            );
+
+            let diff_db = 20.0 * (rms(steady) / dry_rms).log10();
+            assert!(
+                diff_db.abs() <= 1.5,
+                "{mode:?} w={warmth_val}: RMS shift {diff_db:.2} dB exceeded +-1.5 dB"
+            );
+        }
+    }
+
+    // 3. Dust modes (Mpc, Vinyl, Lofi): spectral coloring and harmonic crunch vs Vinyl.
+    let measure_dust_tone = |dsp: &mut SummertimeDsp, mode: DustMode, freq: f32, amp: f32| {
         dsp.reset();
         let params = SummertimeParams {
-            warmth: warmth_val,
+            dust: 1.0,
+            dust_mode: mode,
             ..SummertimeParams::default()
         };
         dsp.snap_params(&params);
+        let mut l: Vec<f32> = (0..4800)
+            .map(|i| amp * (TAU * freq * i as f32 / sr).sin())
+            .collect();
+        let mut r = l.clone();
+        dsp.process(&mut l, &mut r, &params);
+        l
+    };
 
-        let mut wl = src.clone();
-        let mut wr = src.clone();
-        dsp.process(&mut wl, &mut wr, &params);
+    let mpc_1k = rms(&measure_dust_tone(&mut dsp, DustMode::Mpc, 1000.0, 0.25)[2400..]);
+    let mpc_12k = rms(&measure_dust_tone(&mut dsp, DustMode::Mpc, 12_000.0, 0.25)[2400..]);
+    let lofi_12k = rms(&measure_dust_tone(&mut dsp, DustMode::Lofi, 12_000.0, 0.25)[2400..]);
+    let vinyl_40 = rms(&measure_dust_tone(&mut dsp, DustMode::Vinyl, 40.0, 0.25)[2400..]);
+    let vinyl_1k = rms(&measure_dust_tone(&mut dsp, DustMode::Vinyl, 1000.0, 0.25)[2400..]);
 
-        let steady = &wl[1000..3880]; // 2880 samples = exact 60 cycles of 1 kHz at 48 kHz
-        let h1 = dft_mag(steady, 1000.0, sr);
-        let h2 = dft_mag(steady, 2000.0, sr);
-        let h3 = dft_mag(steady, 3000.0, sr);
-        assert!(
-            h2 > h1 * 0.01,
-            "warmth={warmth_val}: missing 2nd harmonic (h2={h2}, h1={h1})"
-        );
-        assert!(
-            h3 > h1 * 0.01,
-            "warmth={warmth_val}: missing 3rd harmonic (h3={h3}, h1={h1})"
-        );
+    assert!(mpc_12k < mpc_1k * 0.5 && lofi_12k < mpc_12k * 0.8);
+    assert!(vinyl_40 < vinyl_1k * 0.7);
 
-        let wet_rms = rms(steady);
-        let diff_db = 20.0 * (wet_rms / dry_rms).log10();
-        assert!(
-            diff_db.abs() <= 1.5,
-            "warmth={warmth_val}: RMS shift {diff_db:.2} dB exceeded +-1.5 dB"
-        );
-    }
+    let v_sine = measure_dust_tone(&mut dsp, DustMode::Vinyl, 1000.0, 0.4);
+    let l_sine = measure_dust_tone(&mut dsp, DustMode::Lofi, 1000.0, 0.4);
+    let v_ratio =
+        dft_mag(&v_sine[1000..3880], 3000.0, sr) / dft_mag(&v_sine[1000..3880], 1000.0, sr);
+    let l_ratio =
+        dft_mag(&l_sine[1000..3880], 3000.0, sr) / dft_mag(&l_sine[1000..3880], 1000.0, sr);
+    assert!(l_ratio > v_ratio);
 }
 
 #[test]
@@ -232,11 +422,15 @@ fn sl1_tc_04_air_unipolar_modes() {
     let mut dsp = SummertimeDsp::new();
     dsp.prepare(sr, 4096);
     let latency = dsp.latency_samples();
-
-    // 1. End-to-end DSP bypass when air = 0.0 (after PDC latency).
-    let bypass_params = SummertimeParams::default();
-    dsp.snap_params(&bypass_params);
     let len = 4800;
+
+    // 1. End-to-end DSP bypass when air = 0.0 (or air_mix <= 0.001).
+    let bypass_params = SummertimeParams {
+        air: 1.0,
+        air_mix: 0.001,
+        ..SummertimeParams::default()
+    };
+    dsp.snap_params(&bypass_params);
     let src: Vec<f32> = (0..len)
         .map(|i| 0.4 * (TAU * 10_000.0 * i as f32 / sr).sin())
         .collect();
@@ -247,10 +441,11 @@ fn sl1_tc_04_air_unipolar_modes() {
         assert!((l[i] - src[i - latency]).abs() < 1e-6);
     }
 
-    // 2. End-to-end Fresh Air: enriches 4 kHz harmonics and boosts quiet HF without sibilant blowup.
+    // 2. End-to-end Fresh Air: harmonic enrichment + quiet HF lift without sibilance blowup.
     dsp.reset();
     let fresh_params = SummertimeParams {
         air: 1.0,
+        air_mode: AirMode::Fresh,
         ..SummertimeParams::default()
     };
     dsp.snap_params(&fresh_params);
@@ -267,75 +462,85 @@ fn sl1_tc_04_air_unipolar_modes() {
     let h1_mid = dft_mag(steady, 4200.0, sr);
     let h2_mid = dft_mag(steady, 8400.0, sr);
     let hf_out = dft_mag(steady, 12_000.0, sr);
-    assert!(
-        h2_mid > h1_mid * 0.01,
-        "Fresh Air missing harmonic enrichment (h2={h2_mid}, h1={h1_mid})"
-    );
-    assert!(
-        hf_out > 0.08 * 1.4,
-        "Fresh Air failed to lift 12 kHz content: hf_out={hf_out}"
-    );
+    assert!(h2_mid > h1_mid * 0.01);
+    assert!(hf_out > 0.08 * 1.4);
 
-    // 3. Direct AirMode checks on wideband/HF/sibilant signals: Fresh, Silk, Muff.
-    let measure_air_db = |air: &mut air::Air, mode: AirMode, freq_hz: f32, amp: f32| -> f32 {
-        air.prepare(sr);
-        let mut out = Vec::with_capacity(len);
-        for i in 0..len {
-            let x = amp * (TAU * freq_hz * i as f32 / sr).sin();
-            out.push(air.process([x, x], 1.0, 1.0, mode)[0]);
-        }
-        let out_rms = rms(&out[2400..]);
-        let in_rms = amp * core::f32::consts::FRAC_1_SQRT_2;
-        20.0 * (out_rms / in_rms).log10()
-    };
+    // 3. End-to-end mode comparison across Fresh, Silk, Muff.
+    let measure_air_db =
+        |dsp: &mut SummertimeDsp, mode: AirMode, air_mix: f32, freq_hz: f32, amp: f32| -> f32 {
+            dsp.reset();
+            let params = SummertimeParams {
+                air: 1.0,
+                air_mode: mode,
+                air_mix,
+                ..SummertimeParams::default()
+            };
+            dsp.snap_params(&params);
+            let mut l: Vec<f32> = (0..len)
+                .map(|i| amp * (TAU * freq_hz * i as f32 / sr).sin())
+                .collect();
+            let mut r = l.clone();
+            dsp.process(&mut l, &mut r, &params);
+            let out_rms = rms(&l[2400..]);
+            let in_rms = amp * core::f32::consts::FRAC_1_SQRT_2;
+            20.0 * (out_rms / in_rms).log10()
+        };
 
-    let mut air_mod = air::Air::new();
-    let fresh_quiet_hf = measure_air_db(&mut air_mod, AirMode::Fresh, 12_000.0, 0.05);
-    let fresh_loud_sib = measure_air_db(&mut air_mod, AirMode::Fresh, 7000.0, 0.85);
+    let fresh_quiet_hf = measure_air_db(&mut dsp, AirMode::Fresh, 1.0, 12_000.0, 0.05);
+    let fresh_loud_sib = measure_air_db(&mut dsp, AirMode::Fresh, 1.0, 7000.0, 0.85);
     assert!(
         fresh_quiet_hf > 3.0 && fresh_loud_sib < fresh_quiet_hf - 2.5,
         "Fresh sibilance leveling failed: quiet={fresh_quiet_hf:.2} dB, loud={fresh_loud_sib:.2} dB"
     );
 
-    let silk_dip = measure_air_db(&mut air_mod, AirMode::Silk, 280.0, 0.25);
-    let silk_hf = measure_air_db(&mut air_mod, AirMode::Silk, 13_000.0, 0.06);
+    let silk_dip = measure_air_db(&mut dsp, AirMode::Silk, 1.0, 280.0, 0.25);
+    let silk_hf = measure_air_db(&mut dsp, AirMode::Silk, 1.0, 13_000.0, 0.06);
     assert!(
         silk_dip < -1.0 && silk_hf > 3.0,
         "Silk profile unexpected: dip_280={silk_dip:.2} dB, hf_13k={silk_hf:.2} dB"
     );
 
-    let muff_low = measure_air_db(&mut air_mod, AirMode::Muff, 100.0, 0.35);
-    let muff_high = measure_air_db(&mut air_mod, AirMode::Muff, 10_000.0, 0.35);
+    let muff_low = measure_air_db(&mut dsp, AirMode::Muff, 1.0, 100.0, 0.35);
+    let muff_high = measure_air_db(&mut dsp, AirMode::Muff, 1.0, 10_000.0, 0.35);
+    let muff_half = measure_air_db(&mut dsp, AirMode::Muff, 0.5, 10_000.0, 0.35);
     assert!(
-        muff_low.abs() < 0.6 && muff_high < -15.0,
-        "Muff LPF unexpected: low={muff_low:.2} dB, high={muff_high:.2} dB"
+        muff_low.abs() < 0.6 && muff_high < -15.0 && muff_half > -8.0 && muff_half < -4.0,
+        "Muff LPF unexpected: low={muff_low:.2}, high={muff_high:.2}, half={muff_half:.2}"
     );
 }
 
 #[test]
-fn sl1_tc_05_noise_decay_decorrelation_and_modes() {
+fn sl1_tc_05_noise_decay_decorrelation_and_four_modes() {
     let sr = 48_000.0;
     let mut dsp = SummertimeDsp::new();
     dsp.prepare(sr, 4096);
-
     let latency = dsp.latency_samples();
 
-    for &mode in &[NoiseMode::Tape, NoiseMode::Vinyl] {
+    let modes = [
+        NoiseMode::Tape,
+        NoiseMode::Vinyl,
+        NoiseMode::Pink,
+        NoiseMode::Muff,
+    ];
+    let mut hf_ratios = [0.0_f32; 4];
+    let mut lf_ratios = [0.0_f32; 4];
+
+    for (idx, &mode) in modes.iter().enumerate() {
         dsp.reset();
         let params = SummertimeParams {
             noise: 1.0,
             noise_mode: mode,
+            noise_mix: 1.0,
             ..SummertimeParams::default()
         };
         dsp.snap_params(&params);
 
-        // 1. Trigger envelope with 100 ms tone burst, then check decorrelation and decay in silence.
+        // 1. Trigger envelope with 100 ms tone burst, then inspect decorrelation and decay.
         let burst_len = (0.1 * sr) as usize;
         let mut bl = vec![0.4_f32; burst_len];
         let mut br = vec![0.4_f32; burst_len];
         dsp.process(&mut bl, &mut br, &params);
 
-        // Skip PDC latency tail of the burst, then inspect 40 ms of pure noise.
         let early_len = latency + (0.04 * sr) as usize;
         let mut el = vec![0.0_f32; early_len];
         let mut er = vec![0.0_f32; early_len];
@@ -347,6 +552,7 @@ fn sl1_tc_05_noise_decay_decorrelation_and_modes() {
             early_rms > 1e-4,
             "{mode:?}: expected noise tail after burst"
         );
+
         let diff_rms = rms(&el_tail
             .iter()
             .zip(er_tail.iter())
@@ -357,18 +563,43 @@ fn sl1_tc_05_noise_decay_decorrelation_and_modes() {
             "{mode:?}: L/R noise channels look correlated"
         );
 
-        if mode == NoiseMode::Tape {
-            let max_sample = el_tail
-                .iter()
-                .chain(er_tail.iter())
-                .fold(0.0_f32, |m, &x| m.max(x.abs()));
-            assert!(
-                max_sample < 0.05,
-                "Tape mode should not emit loud vinyl spikes: {max_sample}"
-            );
+        // 2. Measure steady-state spectral tilt with sustained sidechain.
+        dsp.reset();
+        dsp.snap_params(&params);
+        let steady_len = 48_000;
+        let mut sl = vec![0.0_f32; steady_len];
+        let mut sr_buf = vec![0.0_f32; steady_len];
+        for i in 0..steady_len {
+            let s = 0.8 * (TAU * 500.0 * i as f32 / sr).sin();
+            sl[i] = s;
+            sr_buf[i] = s;
         }
+        dsp.process(&mut sl, &mut sr_buf, &params);
+        // Sidechain signal is identical L/R, so `(L - R) * 0.5` isolates pure decorrelated noise!
+        let pure_noise: Vec<f32> = sl[latency + 4000..]
+            .iter()
+            .zip(sr_buf[latency + 4000..].iter())
+            .map(|(a, b)| 0.5 * (a - b))
+            .collect();
+        let noise_rms = rms(&pure_noise).max(1e-9);
 
-        // Wait another 450 ms of silence: noise should decay significantly (> 30 dB below early tail).
+        let mut hp_svf = TptSvf::default();
+        let hp_coeffs = SvfCoeffs::lowpass(3500.0, 0.707, sr);
+        let hp_samples: Vec<f32> = pure_noise
+            .iter()
+            .map(|&s| s - hp_svf.process([s, s], hp_coeffs)[0])
+            .collect();
+        hf_ratios[idx] = rms(&hp_samples) / noise_rms;
+
+        let mut lf_svf = TptSvf::default();
+        let lf_coeffs = SvfCoeffs::lowpass(100.0, 0.707, sr);
+        let lf_samples: Vec<f32> = pure_noise
+            .iter()
+            .map(|&s| lf_svf.process([s, s], lf_coeffs)[0])
+            .collect();
+        lf_ratios[idx] = rms(&lf_samples) / noise_rms;
+
+        // 3. Wait 450 ms of silence: noise should decay > 30 dB below steady noise.
         let decay_len = (0.45 * sr) as usize;
         let mut dl = vec![0.0_f32; decay_len];
         let mut dr = vec![0.0_f32; decay_len];
@@ -376,7 +607,170 @@ fn sl1_tc_05_noise_decay_decorrelation_and_modes() {
         let tail_rms = rms(&dl[decay_len - 1024..]);
         assert!(
             tail_rms < early_rms * 0.03,
-            "{mode:?}: noise failed to decay within ~470 ms (early={early_rms:e}, tail={tail_rms:e})"
+            "{mode:?}: noise failed to decay (early={early_rms:e}, tail={tail_rms:e})"
         );
     }
+
+    assert!(
+        hf_ratios[3] < hf_ratios[2] * 0.6 && hf_ratios[3] < hf_ratios[0] * 0.6,
+        "Muff HF ({:.3}) should be darker than Tape ({:.3}) and Pink ({:.3})",
+        hf_ratios[3],
+        hf_ratios[0],
+        hf_ratios[2]
+    );
+    assert!(
+        hf_ratios[2] > hf_ratios[1],
+        "Pink HF ({:.3}) should exceed Vinyl HF ({:.3})",
+        hf_ratios[2],
+        hf_ratios[1]
+    );
+    assert!(
+        lf_ratios[1] > lf_ratios[0],
+        "Vinyl sub-100 Hz ({:.3}) should exceed Tape ({:.3})",
+        lf_ratios[1],
+        lf_ratios[0]
+    );
+}
+
+#[test]
+fn sl1_tc_06_bloom_four_modes_ducking_and_shimmer() {
+    let sr = 48_000.0;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, 4096);
+    let latency = dsp.latency_samples();
+
+    // 1. All 4 modes form dense decaying stereo tails on a short impulse without overflow.
+    let total_len = (1.5 * sr) as usize;
+    let mut late_rms_by_mode = [0.0_f32; 4];
+    for (idx, &mode) in [
+        BloomMode::Room,
+        BloomMode::Hall,
+        BloomMode::Smile,
+        BloomMode::Shimmer,
+    ]
+    .iter()
+    .enumerate()
+    {
+        dsp.reset();
+        let params = SummertimeParams {
+            bloom: 0.85,
+            bloom_mode: mode,
+            bloom_mix: 1.0,
+            ..SummertimeParams::default()
+        };
+        dsp.snap_params(&params);
+
+        let mut l = vec![0.0_f32; total_len];
+        let mut r = vec![0.0_f32; total_len];
+        l[0] = 0.9;
+        r[0] = 0.9;
+        dsp.process(&mut l, &mut r, &params);
+
+        let early_rms = rms(&l[latency + 1000..latency + 12_000]);
+        let late_rms = rms(&l[latency + 24_000..latency + 48_000]);
+        let end_rms = rms(&l[total_len - 4096..]);
+
+        assert!(early_rms > 1e-3, "{mode:?}: missing early bloom tail");
+        assert!(
+            end_rms < early_rms * 0.25,
+            "{mode:?}: tail did not decay (early={early_rms:e}, end={end_rms:e})"
+        );
+
+        let diff = rms(&l[latency + 2000..latency + 16_000]
+            .iter()
+            .zip(r[latency + 2000..latency + 16_000].iter())
+            .map(|(a, b)| a - b)
+            .collect::<Vec<_>>());
+        assert!(diff > early_rms * 0.1, "{mode:?}: expected stereo tail");
+
+        late_rms_by_mode[idx] = late_rms;
+    }
+
+    assert!(
+        late_rms_by_mode[0] < late_rms_by_mode[1],
+        "Room ({:e}) should decay tighter than Hall ({:e})",
+        late_rms_by_mode[0],
+        late_rms_by_mode[1]
+    );
+
+    // 2. Shimmer adds +12 st octave energy (880 Hz from 440 Hz).
+    let run_shimmer_check = |dsp: &mut SummertimeDsp, mode: BloomMode| -> (f32, f32) {
+        dsp.reset();
+        let params = SummertimeParams {
+            bloom: 0.9,
+            bloom_mode: mode,
+            bloom_mix: 1.0,
+            ..SummertimeParams::default()
+        };
+        dsp.snap_params(&params);
+        let active_len = (0.45 * sr) as usize;
+        let tail_len = (0.35 * sr) as usize;
+        let mut l: Vec<f32> = (0..active_len + latency + tail_len)
+            .map(|i| {
+                if i < active_len {
+                    0.5 * (TAU * 440.0 * i as f32 / sr).sin()
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let mut r = l.clone();
+        dsp.process(&mut l, &mut r, &params);
+        let tail = &l[active_len + latency..];
+        (dft_mag(tail, 440.0, sr), dft_mag(tail, 880.0, sr))
+    };
+    let (_, hall_oct) = run_shimmer_check(&mut dsp, BloomMode::Hall);
+    let (shim_fund, shim_oct) = run_shimmer_check(&mut dsp, BloomMode::Shimmer);
+    assert!(
+        shim_oct > hall_oct * 5.0 && shim_oct > shim_fund * 0.05,
+        "Shimmer missing +12 st octave (shim_oct={shim_oct:e}, shim_fund={shim_fund:e}, hall_oct={hall_oct:e})"
+    );
+
+    // 3. Smile ducks tail during loud input.
+    let run_smile_duck = |sidechain: bool| -> f32 {
+        let mut dsp = SummertimeDsp::new();
+        dsp.prepare(sr, 4096);
+        let params = SummertimeParams {
+            bloom: 0.9,
+            bloom_mode: BloomMode::Smile,
+            bloom_mix: 1.0,
+            ..SummertimeParams::default()
+        };
+        dsp.snap_params(&params);
+        let burst_len = (0.04 * sr) as usize;
+        let settle_len = (0.04 * sr) as usize;
+        let measure_len = (0.10 * sr) as usize;
+        let total = burst_len + latency + settle_len + measure_len;
+        let mut l: Vec<f32> = (0..total)
+            .map(|i| {
+                if i < burst_len {
+                    0.6 * (TAU * 2000.0 * i as f32 / sr).sin()
+                } else if sidechain {
+                    0.8 * (TAU * 70.0 * (i - burst_len) as f32 / sr).sin()
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let mut r = l.clone();
+        dsp.process(&mut l, &mut r, &params);
+        let start = burst_len + latency + settle_len;
+        let wet_tail: Vec<f32> = (0..measure_len)
+            .map(|k| {
+                let sc = if sidechain {
+                    0.8 * (TAU * 70.0 * (settle_len + k) as f32 / sr).sin()
+                } else {
+                    0.0
+                };
+                l[start + k] - sc
+            })
+            .collect();
+        dft_mag(&wet_tail, 2000.0, sr)
+    };
+    let unducked = run_smile_duck(false);
+    let ducked = run_smile_duck(true);
+    assert!(
+        ducked < unducked * 0.6,
+        "Smile sidechain ducking failed (unducked={unducked:e}, ducked={ducked:e})"
+    );
 }

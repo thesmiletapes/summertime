@@ -1,8 +1,8 @@
 //! Pure Rust lo-fi DSP core for `summertime`.
 //!
 //! Signal path:
-//! `Input -> [Dry Delay] ------------------------------------------> [Mix] -> [Out] -> Out`
-//! `      -> [Warmth] -> [Wobble] -> [Dust] -> [Air] -> [Noise] --^`
+//! `Input -> [Dry Delay] ---------------------------------------------------------> [Bypass] -> [Soft Limit] -> Out`
+//! `      -> [Warmth] -> [Dust] -> [Air] -> [Wobble] -> [+ Noise] -> [Bloom] -> [Out Gain] --^`
 
 pub mod air;
 pub mod bloom;
@@ -20,6 +20,7 @@ pub mod wobble;
 mod tests;
 
 use air::Air;
+use bloom::Bloom;
 use delay::StereoDelayLine;
 use denormal::{db_to_gain, sanitize_audio, soft_limit, FtzDazGuard};
 use dust::Dust;
@@ -35,23 +36,45 @@ pub use noise::NoiseMode;
 pub use warmth::WarmthMode;
 pub use wobble::{latency_samples_for_rate, WobbleMode};
 
-/// Host-facing DSP parameter set for a single `process()` block.
+/// Host-facing 20-parameter DSP snapshot for a single `process()` block.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SummertimeParams {
-    /// Analog tape saturation (`0.0 ..= 1.0`).
+    /// Analog saturation, coloring EQ, and compression (`0.0 ..= 1.0`).
     pub warmth: f32,
-    /// Wow and flutter depth (`0.0 ..= 1.0`).
-    pub wobble: f32,
-    /// Vintage sampler bit-depth / SRR (`0.0 ..= 1.0`).
+    /// Warmth character (`Tape`, `Tube`, `Crunch`).
+    pub warmth_mode: WarmthMode,
+    /// Parallel dry/wet mix for `warmth` (`0.0 ..= 1.0`).
+    pub warmth_mix: f32,
+    /// Vintage sampler crunch, dynamics, and warm filter (`0.0 ..= 1.0`).
     pub dust: f32,
-    /// Dynamic HF exciter / warm tone filter (`0.0 ..= 1.0`).
+    /// Dust character (`Mpc`, `Vinyl`, `Lofi`).
+    pub dust_mode: DustMode,
+    /// Parallel dry/wet mix for `dust` (`0.0 ..= 1.0`).
+    pub dust_mix: f32,
+    /// Unipolar dynamic HF exciter or warm LPF (`0.0 ..= 1.0`).
     pub air: f32,
+    /// Air character (`Fresh`, `Silk`, `Muff`).
+    pub air_mode: AirMode,
+    /// Parallel dry/wet mix for `air` (`0.0 ..= 1.0`).
+    pub air_mix: f32,
+    /// Organic wow & flutter depth (`0.0 ..= 1.0`).
+    pub wobble: f32,
+    /// Wobble character (`Wow`, `Tape`, `Warped`).
+    pub wobble_mode: WobbleMode,
+    /// Phase-safe modulation depth scaler (`0.0 ..= 1.0`, no comb filtering).
+    pub wobble_mix: f32,
     /// Procedural noise amount (`0.0 ..= 1.0`).
     pub noise: f32,
-    /// Procedural noise character (`Tape` or `Vinyl`).
+    /// Procedural noise character (`Tape`, `Vinyl`, `Pink`, `Muff`).
     pub noise_mode: NoiseMode,
-    /// Dry/Wet parallel blend (`0.0 ..= 1.0`).
-    pub mix: f32,
+    /// Parallel noise balance (`0.0 ..= 1.0`).
+    pub noise_mix: f32,
+    /// Spatial reverb, delay diffusion, and shimmer intensity (`0.0 ..= 1.0`).
+    pub bloom: f32,
+    /// Bloom character (`Room`, `Hall`, `Smile`, `Shimmer`).
+    pub bloom_mode: BloomMode,
+    /// Parallel dry/wet mix for `bloom` (`0.0 ..= 1.0`).
+    pub bloom_mix: f32,
     /// Output gain trim in decibels (`-18.0 ..= 12.0`).
     pub out_gain_db: f32,
     /// Soft click-free internal bypass.
@@ -62,12 +85,23 @@ impl Default for SummertimeParams {
     fn default() -> Self {
         Self {
             warmth: 0.0,
-            wobble: 0.0,
+            warmth_mode: WarmthMode::Tape,
+            warmth_mix: 1.0,
             dust: 0.0,
+            dust_mode: DustMode::Mpc,
+            dust_mix: 1.0,
             air: 0.0,
+            air_mode: AirMode::Fresh,
+            air_mix: 1.0,
+            wobble: 0.0,
+            wobble_mode: WobbleMode::Tape,
+            wobble_mix: 1.0,
             noise: 0.0,
             noise_mode: NoiseMode::Tape,
-            mix: 1.0,
+            noise_mix: 1.0,
+            bloom: 0.0,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 1.0,
             out_gain_db: 0.0,
             bypass: false,
         }
@@ -86,11 +120,17 @@ pub struct ProcessTelemetry {
 #[derive(Debug, Clone)]
 struct ParamSmoothers {
     warmth: Smoother,
-    wobble: Smoother,
+    warmth_mix: Smoother,
     dust: Smoother,
+    dust_mix: Smoother,
     air: Smoother,
+    air_mix: Smoother,
+    wobble: Smoother,
+    wobble_mix: Smoother,
     noise: Smoother,
-    mix: Smoother,
+    noise_mix: Smoother,
+    bloom: Smoother,
+    bloom_mix: Smoother,
     out_gain_db: Smoother,
     bypass_wet: Smoother,
 }
@@ -99,11 +139,17 @@ impl ParamSmoothers {
     fn new(sample_rate: f32) -> Self {
         Self {
             warmth: Smoother::new(0.0, 30.0, sample_rate),
-            wobble: Smoother::new(0.0, 35.0, sample_rate),
+            warmth_mix: Smoother::new(1.0, 30.0, sample_rate),
             dust: Smoother::new(0.0, 30.0, sample_rate),
+            dust_mix: Smoother::new(1.0, 30.0, sample_rate),
             air: Smoother::new(0.0, 30.0, sample_rate),
+            air_mix: Smoother::new(1.0, 30.0, sample_rate),
+            wobble: Smoother::new(0.0, 35.0, sample_rate),
+            wobble_mix: Smoother::new(1.0, 35.0, sample_rate),
             noise: Smoother::new(0.0, 35.0, sample_rate),
-            mix: Smoother::new(1.0, 30.0, sample_rate),
+            noise_mix: Smoother::new(1.0, 30.0, sample_rate),
+            bloom: Smoother::new(0.0, 35.0, sample_rate),
+            bloom_mix: Smoother::new(1.0, 30.0, sample_rate),
             out_gain_db: Smoother::new(0.0, 30.0, sample_rate),
             bypass_wet: Smoother::new(1.0, 25.0, sample_rate),
         }
@@ -111,22 +157,34 @@ impl ParamSmoothers {
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
         self.warmth.set_time_ms(30.0, sample_rate);
-        self.wobble.set_time_ms(35.0, sample_rate);
+        self.warmth_mix.set_time_ms(30.0, sample_rate);
         self.dust.set_time_ms(30.0, sample_rate);
+        self.dust_mix.set_time_ms(30.0, sample_rate);
         self.air.set_time_ms(30.0, sample_rate);
+        self.air_mix.set_time_ms(30.0, sample_rate);
+        self.wobble.set_time_ms(35.0, sample_rate);
+        self.wobble_mix.set_time_ms(35.0, sample_rate);
         self.noise.set_time_ms(35.0, sample_rate);
-        self.mix.set_time_ms(30.0, sample_rate);
+        self.noise_mix.set_time_ms(30.0, sample_rate);
+        self.bloom.set_time_ms(35.0, sample_rate);
+        self.bloom_mix.set_time_ms(30.0, sample_rate);
         self.out_gain_db.set_time_ms(30.0, sample_rate);
         self.bypass_wet.set_time_ms(25.0, sample_rate);
     }
 
     fn set_targets(&mut self, p: &SummertimeParams) {
         self.warmth.set_target(p.warmth.clamp(0.0, 1.0));
-        self.wobble.set_target(p.wobble.clamp(0.0, 1.0));
+        self.warmth_mix.set_target(p.warmth_mix.clamp(0.0, 1.0));
         self.dust.set_target(p.dust.clamp(0.0, 1.0));
+        self.dust_mix.set_target(p.dust_mix.clamp(0.0, 1.0));
         self.air.set_target(p.air.clamp(0.0, 1.0));
+        self.air_mix.set_target(p.air_mix.clamp(0.0, 1.0));
+        self.wobble.set_target(p.wobble.clamp(0.0, 1.0));
+        self.wobble_mix.set_target(p.wobble_mix.clamp(0.0, 1.0));
         self.noise.set_target(p.noise.clamp(0.0, 1.0));
-        self.mix.set_target(p.mix.clamp(0.0, 1.0));
+        self.noise_mix.set_target(p.noise_mix.clamp(0.0, 1.0));
+        self.bloom.set_target(p.bloom.clamp(0.0, 1.0));
+        self.bloom_mix.set_target(p.bloom_mix.clamp(0.0, 1.0));
         self.out_gain_db
             .set_target(p.out_gain_db.clamp(-18.0, 12.0));
         self.bypass_wet.set_target(if p.bypass { 0.0 } else { 1.0 });
@@ -134,11 +192,17 @@ impl ParamSmoothers {
 
     fn snap(&mut self, p: &SummertimeParams) {
         self.warmth.reset(p.warmth.clamp(0.0, 1.0));
-        self.wobble.reset(p.wobble.clamp(0.0, 1.0));
+        self.warmth_mix.reset(p.warmth_mix.clamp(0.0, 1.0));
         self.dust.reset(p.dust.clamp(0.0, 1.0));
+        self.dust_mix.reset(p.dust_mix.clamp(0.0, 1.0));
         self.air.reset(p.air.clamp(0.0, 1.0));
+        self.air_mix.reset(p.air_mix.clamp(0.0, 1.0));
+        self.wobble.reset(p.wobble.clamp(0.0, 1.0));
+        self.wobble_mix.reset(p.wobble_mix.clamp(0.0, 1.0));
         self.noise.reset(p.noise.clamp(0.0, 1.0));
-        self.mix.reset(p.mix.clamp(0.0, 1.0));
+        self.noise_mix.reset(p.noise_mix.clamp(0.0, 1.0));
+        self.bloom.reset(p.bloom.clamp(0.0, 1.0));
+        self.bloom_mix.reset(p.bloom_mix.clamp(0.0, 1.0));
         self.out_gain_db.reset(p.out_gain_db.clamp(-18.0, 12.0));
         self.bypass_wet.reset(if p.bypass { 0.0 } else { 1.0 });
     }
@@ -149,10 +213,11 @@ impl ParamSmoothers {
 pub struct SummertimeDsp {
     dry_delay: StereoDelayLine,
     warmth: Warmth,
-    wobble: Wobble,
     dust: Dust,
     air: Air,
+    wobble: Wobble,
     noise: Noise,
+    bloom: Bloom,
     smoothers: ParamSmoothers,
 }
 
@@ -162,10 +227,11 @@ impl SummertimeDsp {
         Self {
             dry_delay: StereoDelayLine::new(),
             warmth: Warmth::new(),
-            wobble: Wobble::new(),
             dust: Dust::new(),
             air: Air::new(),
+            wobble: Wobble::new(),
             noise: Noise::new(),
+            bloom: Bloom::new(),
             smoothers: ParamSmoothers::new(48_000.0),
         }
     }
@@ -178,10 +244,11 @@ impl SummertimeDsp {
         let latency = latency_samples_for_rate(sr);
         self.dry_delay.resize(latency + 16);
         self.warmth.prepare(sr);
-        self.wobble.prepare(sr);
         self.dust.prepare(sr);
         self.air.prepare(sr);
+        self.wobble.prepare(sr);
         self.noise.prepare(sr);
+        self.bloom.prepare(sr);
         self.smoothers.set_sample_rate(sr);
     }
 
@@ -189,10 +256,11 @@ impl SummertimeDsp {
     pub fn reset(&mut self) {
         self.dry_delay.clear();
         self.warmth.reset();
-        self.wobble.reset();
         self.dust.reset();
         self.air.reset();
+        self.wobble.reset();
         self.noise.reset();
+        self.bloom.reset();
     }
 
     /// Immediately sets all smoothers to `params` (useful before offline renders or on reset).
@@ -226,37 +294,35 @@ impl SummertimeDsp {
             let dry = self.dry_delay.read_int(latency);
 
             let w = self.smoothers.warmth.advance();
-            let wb = self.smoothers.wobble.advance();
+            let w_mix = self.smoothers.warmth_mix.advance();
             let d = self.smoothers.dust.advance();
+            let d_mix = self.smoothers.dust_mix.advance();
             let a = self.smoothers.air.advance();
+            let a_mix = self.smoothers.air_mix.advance();
+            let wb = self.smoothers.wobble.advance();
+            let wb_mix = self.smoothers.wobble_mix.advance();
             let n = self.smoothers.noise.advance();
-            let mix = self.smoothers.mix.advance();
+            let n_mix = self.smoothers.noise_mix.advance();
+            let bl = self.smoothers.bloom.advance();
+            let bl_mix = self.smoothers.bloom_mix.advance();
             let out_db = self.smoothers.out_gain_db.advance();
             let bypass_wet = self.smoothers.bypass_wet.advance();
 
-            let wet = self.warmth.process(in_frame, w, 1.0, WarmthMode::Tape);
-            let wet = self.wobble.process(wet, wb, 1.0, WobbleMode::Tape);
-            let wet = self.dust.process(wet, d, 1.0, DustMode::Mpc);
-            let wet = self.air.process(wet, a, 1.0, AirMode::Fresh);
-            let (wet, noise_lvl) = self.noise.process(wet, in_frame, n, 1.0, params.noise_mode);
-
-            let mixed = if mix >= 1.0 {
-                wet
-            } else if mix <= 0.0 {
-                dry
-            } else {
-                [
-                    dry[0] + mix * (wet[0] - dry[0]),
-                    dry[1] + mix * (wet[1] - dry[1]),
-                ]
-            };
+            let wet = self.warmth.process(in_frame, w, w_mix, params.warmth_mode);
+            let wet = self.dust.process(wet, d, d_mix, params.dust_mode);
+            let wet = self.air.process(wet, a, a_mix, params.air_mode);
+            let wet = self.wobble.process(wet, wb, wb_mix, params.wobble_mode);
+            let (wet, noise_lvl) = self
+                .noise
+                .process(wet, in_frame, n, n_mix, params.noise_mode);
+            let wet = self.bloom.process(wet, bl, bl_mix, params.bloom_mode);
 
             let out_gain = if out_db == 0.0 {
                 1.0
             } else {
                 db_to_gain(out_db)
             };
-            let gained = [mixed[0] * out_gain, mixed[1] * out_gain];
+            let gained = [wet[0] * out_gain, wet[1] * out_gain];
 
             let bypassed = if bypass_wet >= 1.0 {
                 gained
