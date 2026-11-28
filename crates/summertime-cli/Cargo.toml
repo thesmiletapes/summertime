@@ -1,0 +1,13 @@
+[package]
+name = "summertime-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Offline WAV processor and demo fixture renderer for summertime-dsp"
+
+[dependencies]
+hound = "3.5"
+summertime-dsp = { path = "../summertime-dsp" }
+
+[lints]
+workspace = true
