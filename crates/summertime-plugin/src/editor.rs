@@ -8,10 +8,14 @@ use crate::params::{
     SummertimeHostParams,
 };
 use crate::telemetry::UiTelemetry;
+use crate::ui_anim::{
+    paint_module_title, update_and_paint_module_anim, ModuleAnimState, ModuleKind,
+};
 use crate::ui_knob::{draw_knob, KnobOutput, KnobState};
 use crate::ui_theme::{
-    ensure_paper_texture, paint_paper_background, BG_PAPER, INK_PRIMARY, INK_SECONDARY, MINT_OK,
-    PEACH_CLIP, TRACK_BG,
+    ensure_paper_texture, install_fonts, paint_paper_background, ACCENT_AIR, ACCENT_BLOOM,
+    ACCENT_DUST, ACCENT_NOISE, ACCENT_WARMTH, ACCENT_WOBBLE, BG_CARD, BG_PAPER, BG_PAPER_RGBA,
+    INK_PRIMARY, INK_SECONDARY, MINT_OK, PEACH_CLIP, TRACK_BG,
 };
 
 /// Fixed logical window size required by the `summertime` specification.
@@ -20,7 +24,7 @@ pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(680.0, 360.0);
 const METER_SILENCE_THRESHOLD: f32 = 0.001;
 const METER_DECAY_RATE: f32 = 14.0;
 const MACRO_KNOB_DIAMETER: f32 = 64.0;
-const MIX_KNOB_DIAMETER: f32 = 34.0;
+const MIX_KNOB_DIAMETER: f32 = 32.0;
 const OUT_KNOB_DIAMETER: f32 = 30.0;
 
 /// Custom `680x360` minimalist lo-fi editor rendered with `egui::Painter`.
@@ -28,10 +32,11 @@ pub struct SummertimeEditor {
     params: Arc<SummertimeHostParams>,
     telemetry: Arc<UiTelemetry>,
     open_state: Option<OpenEditorState>,
-    modules: [ModuleKnobPair; 6],
+    modules: [ModuleUiState; 6],
     out_knob: KnobState,
     out_meter: f32,
     noise_meter: f32,
+    prev_active: bool,
 }
 
 struct OpenEditorState {
@@ -40,16 +45,18 @@ struct OpenEditorState {
     paper_texture: Option<egui::TextureHandle>,
 }
 
-struct ModuleKnobPair {
+struct ModuleUiState {
     macro_knob: KnobState,
     mix_knob: KnobState,
+    anim_state: ModuleAnimState,
 }
 
-impl ModuleKnobPair {
+impl ModuleUiState {
     fn from_params(macro_param: &FloatParam, mix_param: &FloatParam) -> Self {
         Self {
             macro_knob: KnobState::new(macro_param.modulated_normalized_value()),
             mix_knob: KnobState::new(mix_param.modulated_normalized_value()),
+            anim_state: ModuleAnimState::default(),
         }
     }
 }
@@ -58,12 +65,12 @@ impl SummertimeEditor {
     /// Creates a persistent editor state wrapper around shared parameters and telemetry.
     pub fn new(params: Arc<SummertimeHostParams>, telemetry: Arc<UiTelemetry>) -> Self {
         let modules = [
-            ModuleKnobPair::from_params(&params.warmth, &params.warmth_mix),
-            ModuleKnobPair::from_params(&params.dust, &params.dust_mix),
-            ModuleKnobPair::from_params(&params.air, &params.air_mix),
-            ModuleKnobPair::from_params(&params.wobble, &params.wobble_mix),
-            ModuleKnobPair::from_params(&params.noise, &params.noise_mix),
-            ModuleKnobPair::from_params(&params.bloom, &params.bloom_mix),
+            ModuleUiState::from_params(&params.warmth, &params.warmth_mix),
+            ModuleUiState::from_params(&params.dust, &params.dust_mix),
+            ModuleUiState::from_params(&params.air, &params.air_mix),
+            ModuleUiState::from_params(&params.wobble, &params.wobble_mix),
+            ModuleUiState::from_params(&params.noise, &params.noise_mix),
+            ModuleUiState::from_params(&params.bloom, &params.bloom_mix),
         ];
         let out_knob = KnobState::new(params.out_gain.modulated_normalized_value());
 
@@ -75,6 +82,7 @@ impl SummertimeEditor {
             out_knob,
             out_meter: 0.0,
             noise_meter: 0.0,
+            prev_active: false,
         }
     }
 }
@@ -84,8 +92,10 @@ impl NiceEguiApp for SummertimeEditor {
         &mut self,
         egui_ctx: egui::Context,
         nice_gui_ctx: GuiContext,
-        _frame: &mut nice_plug_egui::Frame,
+        frame: &mut nice_plug_egui::Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
+        install_fonts(&egui_ctx);
+        frame.set_clear_color(BG_PAPER_RGBA);
         self.open_state = Some(OpenEditorState {
             _egui_ctx: egui_ctx,
             gui_ctx: nice_gui_ctx,
@@ -96,6 +106,7 @@ impl NiceEguiApp for SummertimeEditor {
 
     fn editor_closed(&mut self) {
         self.open_state = None;
+        self.prev_active = false;
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
@@ -109,6 +120,10 @@ impl NiceEguiApp for SummertimeEditor {
         let decay = (-dt * METER_DECAY_RATE).exp();
         self.out_meter = decay_meter(self.out_meter, raw_out, decay);
         self.noise_meter = decay_meter(self.noise_meter, raw_noise, decay);
+
+        let signal_active =
+            self.out_meter > METER_SILENCE_THRESHOLD || self.noise_meter > METER_SILENCE_THRESHOLD;
+        let anim_active = self.prev_active || signal_active;
 
         let mut interacting = false;
         let mut animating = false;
@@ -130,24 +145,25 @@ impl NiceEguiApp for SummertimeEditor {
                 ui.visuals_mut().override_text_color = Some(INK_PRIMARY);
 
                 draw_header(ui, self.out_meter);
-                ui.add_space(10.0);
+                ui.add_space(6.0);
                 draw_subtle_rule(ui);
-                ui.add_space(14.0);
+                ui.add_space(10.0);
 
                 let (hero_interacting, hero_animating) = draw_hero(
                     ui,
                     &self.params,
                     &mut self.modules,
                     self.noise_meter,
+                    anim_active,
                     &setter,
                     dt,
                 );
                 interacting |= hero_interacting;
                 animating |= hero_animating;
 
-                ui.add_space(14.0);
-                draw_subtle_rule(ui);
                 ui.add_space(10.0);
+                draw_subtle_rule(ui);
+                ui.add_space(8.0);
 
                 let out_knob_state =
                     draw_footer(ui, &self.params.out_gain, &mut self.out_knob, &setter, dt);
@@ -155,11 +171,8 @@ impl NiceEguiApp for SummertimeEditor {
                 animating |= out_knob_state.animating;
             });
 
-        if interacting
-            || animating
-            || self.out_meter > METER_SILENCE_THRESHOLD
-            || self.noise_meter > METER_SILENCE_THRESHOLD
-        {
+        self.prev_active = interacting || animating;
+        if self.prev_active || signal_active {
             ui.ctx().request_repaint();
         }
     }
@@ -177,7 +190,7 @@ fn decay_meter(prev: f32, raw: f32, decay: f32) -> f32 {
 fn draw_subtle_rule(ui: &mut egui::Ui) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    let color = TRACK_BG.gamma_multiply(0.8);
+    let color = TRACK_BG.gamma_multiply(0.85);
     ui.painter().line_segment(
         [rect.left_center(), rect.right_center()],
         egui::Stroke::new(1.0, color),
@@ -186,48 +199,45 @@ fn draw_subtle_rule(ui: &mut egui::Ui) {
 
 fn draw_header(ui: &mut egui::Ui, out_meter: f32) {
     let (header_rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
     let painter = ui.painter();
 
     painter.text(
         egui::pos2(header_rect.left(), header_rect.center().y),
         egui::Align2::LEFT_CENTER,
         "summertime",
-        egui::FontId::proportional(16.0),
+        egui::FontId::proportional(16.5),
         INK_PRIMARY,
     );
 
-    let preset_rect = egui::Rect::from_center_size(header_rect.center(), egui::vec2(210.0, 24.0));
-    painter.rect_filled(preset_rect, egui::CornerRadius::same(12), BG_PAPER);
+    let preset_rect = egui::Rect::from_center_size(header_rect.center(), egui::vec2(214.0, 24.0));
+    painter.rect_filled(preset_rect, egui::CornerRadius::same(12), BG_CARD);
     painter.rect_stroke(
         preset_rect,
         egui::CornerRadius::same(12),
         egui::Stroke::new(1.0, TRACK_BG),
         egui::StrokeKind::Inside,
     );
+
+    let arrow_stroke = egui::Stroke::new(1.3, INK_SECONDARY);
+    let left_arrow_center = egui::pos2(preset_rect.left() + 14.0, preset_rect.center().y);
+    draw_vector_arrow(painter, left_arrow_center, -1.0, arrow_stroke);
+
     painter.text(
-        egui::pos2(preset_rect.left() + 12.0, preset_rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        "←",
-        egui::FontId::proportional(12.0),
-        INK_SECONDARY,
-    );
-    painter.text(
-        preset_rect.center(),
+        egui::pos2(preset_rect.center().x - 6.0, preset_rect.center().y),
         egui::Align2::CENTER_CENTER,
-        "default (clean) ▾",
+        "default (clean)",
         egui::FontId::proportional(11.5),
         INK_PRIMARY,
     );
-    painter.text(
-        egui::pos2(preset_rect.right() - 12.0, preset_rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        "→",
-        egui::FontId::proportional(12.0),
-        INK_SECONDARY,
-    );
 
-    let meter_width = 82.0;
+    let chevron_center = egui::pos2(preset_rect.right() - 28.0, preset_rect.center().y + 0.5);
+    draw_vector_chevron_down(painter, chevron_center, arrow_stroke);
+
+    let right_arrow_center = egui::pos2(preset_rect.right() - 14.0, preset_rect.center().y);
+    draw_vector_arrow(painter, right_arrow_center, 1.0, arrow_stroke);
+
+    let meter_width = 84.0;
     let meter_height = 6.0;
     let meter_rect = egui::Rect::from_min_size(
         egui::pos2(
@@ -260,23 +270,41 @@ fn draw_header(ui: &mut egui::Ui, out_meter: f32) {
     }
 }
 
+fn draw_vector_arrow(painter: &egui::Painter, center: egui::Pos2, dir: f32, stroke: egui::Stroke) {
+    let shaft = 4.0 * dir;
+    let head = 2.8 * dir;
+    let tip = egui::pos2(center.x + shaft, center.y);
+    painter.line_segment([egui::pos2(center.x - shaft, center.y), tip], stroke);
+    painter.line_segment([tip, egui::pos2(tip.x - head, center.y - 2.8)], stroke);
+    painter.line_segment([tip, egui::pos2(tip.x - head, center.y + 2.8)], stroke);
+}
+
+fn draw_vector_chevron_down(painter: &egui::Painter, center: egui::Pos2, stroke: egui::Stroke) {
+    let tip = egui::pos2(center.x, center.y + 1.8);
+    painter.line_segment([egui::pos2(center.x - 3.2, center.y - 1.4), tip], stroke);
+    painter.line_segment([tip, egui::pos2(center.x + 3.2, center.y - 1.4)], stroke);
+}
+
 fn draw_hero(
     ui: &mut egui::Ui,
     params: &SummertimeHostParams,
-    knobs: &mut [ModuleKnobPair; 6],
+    modules: &mut [ModuleUiState; 6],
     noise_meter: f32,
+    anim_active: bool,
     setter: &ParamSetter<'_>,
     dt: f32,
 ) -> (bool, bool) {
     let mut interacting = false;
     let mut animating = false;
 
-    let [warmth_k, dust_k, air_k, wobble_k, noise_k, bloom_k] = knobs;
+    let [warmth_s, dust_s, air_s, wobble_s, noise_s, bloom_s] = modules;
 
     ui.columns(6, |cols| {
         let r0 = draw_module_column(
             &mut cols[0],
             "warmth",
+            ModuleKind::Warmth,
+            ACCENT_WARMTH,
             &params.warmth,
             &params.warmth_mode,
             &[
@@ -285,14 +313,17 @@ fn draw_hero(
                 (HostWarmthMode::Crunch, "crunch"),
             ],
             &params.warmth_mix,
-            warmth_k,
-            None,
+            warmth_s,
+            0.0,
+            anim_active,
             setter,
             dt,
         );
         let r1 = draw_module_column(
             &mut cols[1],
             "dust",
+            ModuleKind::Dust,
+            ACCENT_DUST,
             &params.dust,
             &params.dust_mode,
             &[
@@ -301,14 +332,17 @@ fn draw_hero(
                 (HostDustMode::Lofi, "lofi"),
             ],
             &params.dust_mix,
-            dust_k,
-            None,
+            dust_s,
+            0.0,
+            anim_active,
             setter,
             dt,
         );
         let r2 = draw_module_column(
             &mut cols[2],
             "air",
+            ModuleKind::Air,
+            ACCENT_AIR,
             &params.air,
             &params.air_mode,
             &[
@@ -317,14 +351,17 @@ fn draw_hero(
                 (HostAirMode::Muff, "muff"),
             ],
             &params.air_mix,
-            air_k,
-            None,
+            air_s,
+            0.0,
+            anim_active,
             setter,
             dt,
         );
         let r3 = draw_module_column(
             &mut cols[3],
             "wobble",
+            ModuleKind::Wobble,
+            ACCENT_WOBBLE,
             &params.wobble,
             &params.wobble_mode,
             &[
@@ -333,14 +370,17 @@ fn draw_hero(
                 (HostWobbleMode::Warped, "warped"),
             ],
             &params.wobble_mix,
-            wobble_k,
-            None,
+            wobble_s,
+            0.0,
+            anim_active,
             setter,
             dt,
         );
         let r4 = draw_module_column(
             &mut cols[4],
             "noise",
+            ModuleKind::Noise,
+            ACCENT_NOISE,
             &params.noise,
             &params.noise_mode,
             &[
@@ -350,14 +390,17 @@ fn draw_hero(
                 (HostNoiseMode::Muff, "muff"),
             ],
             &params.noise_mix,
-            noise_k,
-            Some(noise_meter),
+            noise_s,
+            noise_meter,
+            anim_active,
             setter,
             dt,
         );
         let r5 = draw_module_column(
             &mut cols[5],
             "bloom",
+            ModuleKind::Bloom,
+            ACCENT_BLOOM,
             &params.bloom,
             &params.bloom_mode,
             &[
@@ -367,8 +410,9 @@ fn draw_hero(
                 (HostBloomMode::Shimmer, "shimmer"),
             ],
             &params.bloom_mix,
-            bloom_k,
-            None,
+            bloom_s,
+            0.0,
+            anim_active,
             setter,
             dt,
         );
@@ -386,12 +430,15 @@ fn draw_hero(
 fn draw_module_column<M>(
     ui: &mut egui::Ui,
     title: &str,
+    kind: ModuleKind,
+    accent: (egui::Color32, egui::Color32),
     macro_param: &FloatParam,
     mode_param: &EnumParam<M>,
     modes: &[(M, &str)],
     mix_param: &FloatParam,
-    knobs: &mut ModuleKnobPair,
-    noise_env: Option<f32>,
+    state: &mut ModuleUiState,
+    audio_env: f32,
+    anim_active: bool,
     setter: &ParamSetter<'_>,
     dt: f32,
 ) -> KnobOutput
@@ -401,53 +448,74 @@ where
     let mut interacting = false;
     let mut animating = false;
     let col_id = ui.make_persistent_id(title);
+    let active_mode = mode_param.value();
+    let mode_idx = modes
+        .iter()
+        .position(|(variant, _)| *variant == active_mode)
+        .unwrap_or(0);
 
     ui.vertical_centered(|ui| {
         let (title_rect, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
-        ui.painter().text(
-            title_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            title,
-            egui::FontId::proportional(13.0),
-            INK_PRIMARY,
-        );
+        paint_module_title(ui, title_rect, title, kind, &state.anim_state, INK_PRIMARY);
 
-        if let Some(env) = noise_env {
+        if kind == ModuleKind::Noise {
             let dot_center = egui::pos2(title_rect.center().x + 25.0, title_rect.center().y);
-            draw_noise_breathing_dot(ui.painter(), dot_center, env);
+            draw_noise_breathing_dot(ui.painter(), dot_center, audio_env);
         }
 
-        ui.add_space(10.0);
+        ui.add_space(8.0);
+
+        let macro_center = egui::pos2(
+            ui.max_rect().center().x,
+            ui.cursor().top() + MACRO_KNOB_DIAMETER * 0.5,
+        );
+        update_and_paint_module_anim(
+            ui.painter(),
+            macro_center,
+            MACRO_KNOB_DIAMETER,
+            kind,
+            state.macro_knob.display_norm,
+            mode_idx,
+            audio_env,
+            dt,
+            anim_active,
+            &mut state.anim_state,
+        );
+
         let macro_out = draw_knob(
             ui,
             col_id.with("macro"),
             macro_param,
             setter,
-            &mut knobs.macro_knob,
+            &mut state.macro_knob,
             MACRO_KNOB_DIAMETER,
             dt,
+            accent.0,
+            accent.1,
         );
         interacting |= macro_out.interacting;
         animating |= macro_out.animating;
 
         ui.add_space(10.0);
-        draw_mode_pill(ui, mode_param, modes, setter);
+        draw_mode_segmented(ui, col_id.with("mode"), mode_param, modes, accent, setter);
 
-        ui.add_space(10.0);
+        ui.add_space(8.0);
         let mix_out = draw_knob(
             ui,
             col_id.with("mix"),
             mix_param,
             setter,
-            &mut knobs.mix_knob,
+            &mut state.mix_knob,
             MIX_KNOB_DIAMETER,
             dt,
+            accent.0,
+            accent.1,
         );
         interacting |= mix_out.interacting;
         animating |= mix_out.animating;
 
-        ui.add_space(3.0);
+        ui.add_space(2.0);
         ui.label(egui::RichText::new("mix").size(10.5).color(INK_SECONDARY));
     });
 
@@ -468,63 +536,110 @@ fn draw_noise_breathing_dot(painter: &egui::Painter, center: egui::Pos2, noise_e
     }
 }
 
-fn draw_mode_pill<M>(
+fn draw_mode_segmented<M>(
     ui: &mut egui::Ui,
+    id: egui::Id,
     mode_param: &EnumParam<M>,
     modes: &[(M, &str)],
+    accent: (egui::Color32, egui::Color32),
     setter: &ParamSetter<'_>,
 ) where
     M: Enum + Copy + PartialEq + Send + Sync + 'static,
 {
+    if modes.is_empty() {
+        return;
+    }
+
     let active = mode_param.value();
     let current_idx = modes
         .iter()
         .position(|(variant, _)| *variant == active)
         .unwrap_or(0);
-    let active_label = modes[current_idx].1;
 
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(72.0, 20.0), egui::Sense::click());
-    let fill = if resp.hovered() { TRACK_BG } else { BG_PAPER };
-    let border_color = if resp.hovered() {
-        INK_PRIMARY
-    } else {
-        INK_SECONDARY.gamma_multiply(0.6)
-    };
+    let count = modes.len() as f32;
+    let bar_width = 76.0;
+    let bar_height = 16.0;
+    let (bar_rect, _) =
+        ui.allocate_exact_size(egui::vec2(bar_width, bar_height), egui::Sense::hover());
 
-    let painter = ui.painter();
-    painter.rect_filled(rect, egui::CornerRadius::same(10), fill);
-    painter.rect_stroke(
-        rect,
-        egui::CornerRadius::same(10),
-        egui::Stroke::new(1.0, border_color),
+    ui.painter()
+        .rect_filled(bar_rect, egui::CornerRadius::same(8), BG_CARD);
+    ui.painter().rect_stroke(
+        bar_rect,
+        egui::CornerRadius::same(8),
+        egui::Stroke::new(1.0, TRACK_BG),
         egui::StrokeKind::Inside,
     );
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        active_label,
-        egui::FontId::proportional(11.0),
-        INK_PRIMARY,
-    );
 
-    if !modes.is_empty() {
-        let next_idx = if resp.clicked() {
-            Some((current_idx + 1) % modes.len())
-        } else if resp.secondary_clicked() {
-            Some((current_idx + modes.len() - 1) % modes.len())
+    let pad_x = 5.0;
+    let gap = 4.0;
+    let inner_w = bar_rect.width() - pad_x * 2.0 - gap * (count - 1.0);
+    let seg_w = (inner_w / count).max(8.0);
+    let seg_h = 8.0;
+    let seg_y = bar_rect.center().y - seg_h * 0.5;
+
+    let mut hovered_idx: Option<usize> = None;
+    let mut clicked_idx: Option<usize> = None;
+
+    for (idx, _) in modes.iter().enumerate() {
+        let seg_x = bar_rect.left() + pad_x + idx as f32 * (seg_w + gap);
+        let seg_rect =
+            egui::Rect::from_min_size(egui::pos2(seg_x, seg_y), egui::vec2(seg_w, seg_h));
+        let hit_rect = seg_rect.expand2(egui::vec2(2.0, 4.0));
+        let resp = ui.interact(hit_rect, id.with(idx), egui::Sense::click());
+
+        if resp.hovered() {
+            hovered_idx = Some(idx);
+        }
+        if resp.clicked() {
+            clicked_idx = Some(idx);
+        }
+
+        let is_active = idx == current_idx;
+        let seg_color = if is_active {
+            accent.1
+        } else if resp.hovered() {
+            accent.0.gamma_multiply(0.65)
         } else {
-            None
+            TRACK_BG
         };
-
-        if let Some(idx) = next_idx {
-            let next_variant = modes[idx].0;
-            if next_variant != active {
-                setter.begin_set_parameter(mode_param);
-                setter.set_parameter(mode_param, next_variant);
-                setter.end_set_parameter(mode_param);
-            }
+        ui.painter()
+            .rect_filled(seg_rect, egui::CornerRadius::same(4), seg_color);
+        if is_active {
+            ui.painter().rect_stroke(
+                seg_rect,
+                egui::CornerRadius::same(4),
+                egui::Stroke::new(0.8, INK_SECONDARY.gamma_multiply(0.5)),
+                egui::StrokeKind::Inside,
+            );
         }
     }
+
+    if let Some(idx) = clicked_idx {
+        let next_variant = modes[idx].0;
+        if next_variant != active {
+            setter.begin_set_parameter(mode_param);
+            setter.set_parameter(mode_param, next_variant);
+            setter.end_set_parameter(mode_param);
+        }
+    }
+
+    ui.add_space(3.0);
+    let display_idx = hovered_idx.unwrap_or(current_idx);
+    let label_color = if hovered_idx.is_some() && hovered_idx != Some(current_idx) {
+        INK_SECONDARY
+    } else {
+        INK_PRIMARY
+    };
+    let (label_rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 14.0), egui::Sense::hover());
+    ui.painter().text(
+        label_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        modes[display_idx].1,
+        egui::FontId::proportional(11.0),
+        label_color,
+    );
 }
 
 fn draw_footer(
@@ -551,20 +666,69 @@ fn draw_footer(
             out_knob,
             OUT_KNOB_DIAMETER,
             dt,
+            ACCENT_WARMTH.0,
+            ACCENT_AIR.1,
         );
 
         ui.add_space(6.0);
         let readout = out_param.to_string().to_lowercase();
-        ui.label(egui::RichText::new(readout).size(11.5).color(INK_SECONDARY));
+        ui.label(
+            egui::RichText::new(readout)
+                .family(egui::FontFamily::Monospace)
+                .size(11.5)
+                .color(INK_SECONDARY),
+        );
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new("drag · shift fine · dbl-click reset")
-                    .size(10.5)
-                    .color(INK_SECONDARY),
-            );
+            draw_help_button(ui);
         });
     });
 
     out_result
+}
+
+fn draw_help_button(ui: &mut egui::Ui) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+    let fill = if resp.hovered() { TRACK_BG } else { BG_CARD };
+    let border = if resp.hovered() {
+        INK_PRIMARY
+    } else {
+        INK_SECONDARY.gamma_multiply(0.55)
+    };
+
+    let painter = ui.painter();
+    painter.circle_filled(rect.center(), 9.5, fill);
+    painter.circle_stroke(rect.center(), 9.5, egui::Stroke::new(1.0, border));
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "?",
+        egui::FontId::proportional(11.0),
+        INK_PRIMARY,
+    );
+
+    resp.on_hover_ui(|ui| {
+        ui.set_min_width(156.0);
+        egui::Grid::new("help_hints_grid")
+            .num_columns(2)
+            .spacing([12.0, 3.0])
+            .show(ui, |ui| {
+                for (gesture, action) in [
+                    ("drag", "adjust"),
+                    ("shift / ctrl", "fine"),
+                    ("double-click", "reset"),
+                    ("scroll", "nudge"),
+                    ("click dot", "mode"),
+                ] {
+                    ui.label(
+                        egui::RichText::new(gesture)
+                            .family(egui::FontFamily::Monospace)
+                            .size(10.5)
+                            .color(INK_PRIMARY),
+                    );
+                    ui.label(egui::RichText::new(action).size(10.5).color(INK_SECONDARY));
+                    ui.end_row();
+                }
+            });
+    });
 }
