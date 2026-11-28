@@ -30,7 +30,9 @@ use wobble::Wobble;
 
 pub use air::AirMode;
 pub use bloom::BloomMode;
+pub use dust::DustMode;
 pub use noise::NoiseMode;
+pub use warmth::WarmthMode;
 pub use wobble::{latency_samples_for_rate, WobbleMode};
 
 /// Host-facing DSP parameter set for a single `process()` block.
@@ -232,9 +234,9 @@ impl SummertimeDsp {
             let out_db = self.smoothers.out_gain_db.advance();
             let bypass_wet = self.smoothers.bypass_wet.advance();
 
-            let wet = self.warmth.process(in_frame, w);
+            let wet = self.warmth.process(in_frame, w, 1.0, WarmthMode::Tape);
             let wet = self.wobble.process(wet, wb, 1.0, WobbleMode::Tape);
-            let wet = self.dust.process(wet, d);
+            let wet = self.dust.process(wet, d, 1.0, DustMode::Mpc);
             let wet = self.air.process(wet, a, 1.0, AirMode::Fresh);
             let (wet, noise_lvl) = self.noise.process(wet, in_frame, n, 1.0, params.noise_mode);
 
