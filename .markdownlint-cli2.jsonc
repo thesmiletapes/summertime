@@ -2,8 +2,7 @@
   "ignores": [
     "target/**",
     "node_modules/**",
-    "dist/**",
-    "EXAMPLE-COMMIT-STYLE-GUIDE.md"
+    "dist/**"
   ],
   "config": {
     "default": true,
