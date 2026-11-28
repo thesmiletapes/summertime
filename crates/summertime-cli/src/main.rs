@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
-use summertime_dsp::{NoiseMode, SummertimeDsp, SummertimeParams};
+use summertime_dsp::{
+    AirMode, BloomMode, DustMode, NoiseMode, SummertimeDsp, SummertimeParams, WarmthMode,
+    WobbleMode,
+};
 
 struct PresetEntry {
     name: &'static str,
@@ -16,141 +19,251 @@ struct PresetEntry {
 
 const PRESETS: &[PresetEntry] = &[
     PresetEntry {
-        name: "Default (Clean)",
+        name: "default (clean)",
         params: SummertimeParams {
             warmth: 0.0,
-            wobble: 0.0,
+            warmth_mode: WarmthMode::Tape,
+            warmth_mix: 1.0,
             dust: 0.0,
+            dust_mode: DustMode::Mpc,
+            dust_mix: 1.0,
             air: 0.0,
+            air_mode: AirMode::Fresh,
+            air_mix: 1.0,
+            wobble: 0.0,
+            wobble_mode: WobbleMode::Tape,
+            wobble_mix: 1.0,
             noise: 0.0,
             noise_mode: NoiseMode::Tape,
-            mix: 1.0,
+            noise_mix: 1.0,
+            bloom: 0.0,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 1.0,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Dusty Break",
+        name: "dusty break",
         params: SummertimeParams {
             warmth: 0.55,
-            wobble: 0.08,
+            warmth_mode: WarmthMode::Crunch,
+            warmth_mix: 1.0,
             dust: 0.45,
-            air: -0.15,
-            noise: 0.25,
+            dust_mode: DustMode::Mpc,
+            dust_mix: 0.50,
+            air: 0.18,
+            air_mode: AirMode::Muff,
+            air_mix: 0.60,
+            wobble: 0.08,
+            wobble_mode: WobbleMode::Tape,
+            wobble_mix: 1.0,
+            noise: 0.22,
             noise_mode: NoiseMode::Vinyl,
-            mix: 0.40,
+            noise_mix: 0.80,
+            bloom: 0.25,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 0.30,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Golden Punch",
-        params: SummertimeParams {
-            warmth: 0.30,
-            wobble: 0.0,
-            dust: 0.12,
-            air: 0.20,
-            noise: 0.0,
-            noise_mode: NoiseMode::Tape,
-            mix: 0.75,
-            out_gain_db: 0.0,
-            bypass: false,
-        },
-    },
-    PresetEntry {
-        name: "Rhodes Breeze",
+        name: "golden punch",
         params: SummertimeParams {
             warmth: 0.35,
-            wobble: 0.28,
+            warmth_mode: WarmthMode::Tube,
+            warmth_mix: 0.85,
+            dust: 0.12,
+            dust_mode: DustMode::Mpc,
+            dust_mix: 0.50,
+            air: 0.25,
+            air_mode: AirMode::Fresh,
+            air_mix: 0.85,
+            wobble: 0.0,
+            wobble_mode: WobbleMode::Tape,
+            wobble_mix: 1.0,
+            noise: 0.0,
+            noise_mode: NoiseMode::Tape,
+            noise_mix: 1.0,
+            bloom: 0.12,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 0.20,
+            out_gain_db: 0.0,
+            bypass: false,
+        },
+    },
+    PresetEntry {
+        name: "rhodes breeze",
+        params: SummertimeParams {
+            warmth: 0.35,
+            warmth_mode: WarmthMode::Tape,
+            warmth_mix: 1.0,
             dust: 0.10,
-            air: -0.10,
+            dust_mode: DustMode::Vinyl,
+            dust_mix: 0.70,
+            air: 0.15,
+            air_mode: AirMode::Silk,
+            air_mix: 0.80,
+            wobble: 0.28,
+            wobble_mode: WobbleMode::Wow,
+            wobble_mix: 1.0,
             noise: 0.22,
             noise_mode: NoiseMode::Tape,
-            mix: 1.0,
+            noise_mix: 0.85,
+            bloom: 0.38,
+            bloom_mode: BloomMode::Hall,
+            bloom_mix: 0.40,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Sunlit Guitar",
+        name: "sunlit guitar",
         params: SummertimeParams {
-            warmth: 0.45,
-            wobble: 0.18,
+            warmth: 0.42,
+            warmth_mode: WarmthMode::Tape,
+            warmth_mix: 1.0,
             dust: 0.05,
-            air: -0.15,
-            noise: 0.15,
+            dust_mode: DustMode::Vinyl,
+            dust_mix: 0.60,
+            air: 0.32,
+            air_mode: AirMode::Silk,
+            air_mix: 0.85,
+            wobble: 0.18,
+            wobble_mode: WobbleMode::Tape,
+            wobble_mix: 0.80,
+            noise: 0.14,
             noise_mode: NoiseMode::Tape,
-            mix: 1.0,
+            noise_mix: 0.70,
+            bloom: 0.28,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 0.35,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Old Cassette",
+        name: "old cassette",
         params: SummertimeParams {
-            warmth: 0.50,
-            wobble: 0.65,
-            dust: 0.25,
-            air: -0.45,
-            noise: 0.40,
-            noise_mode: NoiseMode::Tape,
-            mix: 1.0,
+            warmth: 0.52,
+            warmth_mode: WarmthMode::Crunch,
+            warmth_mix: 1.0,
+            dust: 0.28,
+            dust_mode: DustMode::Lofi,
+            dust_mix: 0.75,
+            air: 0.45,
+            air_mode: AirMode::Muff,
+            air_mix: 1.0,
+            wobble: 0.60,
+            wobble_mode: WobbleMode::Warped,
+            wobble_mix: 1.0,
+            noise: 0.38,
+            noise_mode: NoiseMode::Muff,
+            noise_mix: 1.0,
+            bloom: 0.20,
+            bloom_mode: BloomMode::Hall,
+            bloom_mix: 0.25,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Vinyl Rhodes",
+        name: "vinyl rhodes",
         params: SummertimeParams {
-            warmth: 0.32,
+            warmth: 0.30,
+            warmth_mode: WarmthMode::Tape,
+            warmth_mix: 0.85,
+            dust: 0.34,
+            dust_mode: DustMode::Vinyl,
+            dust_mix: 1.0,
+            air: 0.18,
+            air_mode: AirMode::Muff,
+            air_mix: 0.55,
             wobble: 0.20,
-            dust: 0.30,
-            air: -0.12,
+            wobble_mode: WobbleMode::Wow,
+            wobble_mix: 0.85,
             noise: 0.35,
             noise_mode: NoiseMode::Vinyl,
-            mix: 1.0,
+            noise_mix: 1.0,
+            bloom: 0.30,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 0.35,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Warm Sub Glue",
+        name: "warm sub glue",
         params: SummertimeParams {
-            warmth: 0.45,
+            warmth: 0.48,
+            warmth_mode: WarmthMode::Tube,
+            warmth_mix: 1.0,
+            dust: 0.18,
+            dust_mode: DustMode::Vinyl,
+            dust_mix: 0.65,
+            air: 0.15,
+            air_mode: AirMode::Muff,
+            air_mix: 0.40,
             wobble: 0.0,
-            dust: 0.08,
-            air: -0.10,
+            wobble_mode: WobbleMode::Tape,
+            wobble_mix: 1.0,
             noise: 0.0,
             noise_mode: NoiseMode::Tape,
-            mix: 1.0,
+            noise_mix: 1.0,
+            bloom: 0.0,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 1.0,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Summer Glue",
+        name: "summer glue",
         params: SummertimeParams {
-            warmth: 0.15,
-            wobble: 0.08,
+            warmth: 0.28,
+            warmth_mode: WarmthMode::Tape,
+            warmth_mix: 0.35,
             dust: 0.0,
-            air: 0.08,
+            dust_mode: DustMode::Mpc,
+            dust_mix: 1.0,
+            air: 0.18,
+            air_mode: AirMode::Silk,
+            air_mix: 0.60,
+            wobble: 0.10,
+            wobble_mode: WobbleMode::Wow,
+            wobble_mix: 0.60,
             noise: 0.0,
-            noise_mode: NoiseMode::Tape,
-            mix: 0.50,
+            noise_mode: NoiseMode::Pink,
+            noise_mix: 1.0,
+            bloom: 0.12,
+            bloom_mode: BloomMode::Room,
+            bloom_mix: 0.15,
             out_gain_db: 0.0,
             bypass: false,
         },
     },
     PresetEntry {
-        name: "Air & Shine",
+        name: "air & shine",
         params: SummertimeParams {
-            warmth: 0.18,
+            warmth: 0.20,
+            warmth_mode: WarmthMode::Tube,
+            warmth_mix: 0.65,
+            dust: 0.0,
+            dust_mode: DustMode::Mpc,
+            dust_mix: 1.0,
+            air: 0.42,
+            air_mode: AirMode::Fresh,
+            air_mix: 0.85,
             wobble: 0.0,
-            dust: 0.0,
-            air: 0.35,
+            wobble_mode: WobbleMode::Wow,
+            wobble_mix: 1.0,
             noise: 0.0,
-            noise_mode: NoiseMode::Tape,
-            mix: 0.85,
+            noise_mode: NoiseMode::Pink,
+            noise_mix: 1.0,
+            bloom: 0.40,
+            bloom_mode: BloomMode::Shimmer,
+            bloom_mix: 0.20,
             out_gain_db: 0.0,
             bypass: false,
         },
@@ -170,14 +283,13 @@ fn print_usage() {
     eprintln!("  summertime-cli --in <input.wav> --out <output.wav> [options]");
     eprintln!("  summertime-cli --demo <output_dir>");
     eprintln!("Options:");
-    eprintln!("  --preset <name>       Preset name (e.g. \"Dusty Break\")");
-    eprintln!("  --warmth <0..1>");
-    eprintln!("  --wobble <0..1>");
-    eprintln!("  --dust <0..1>");
-    eprintln!("  --air <-1..1>");
-    eprintln!("  --noise <0..1>");
-    eprintln!("  --noise-mode <tape|vinyl>");
-    eprintln!("  --mix <0..1>");
+    eprintln!("  --preset <name>       Preset name (e.g. \"dusty break\")");
+    eprintln!("  --warmth <0..1>       --warmth-mode <tape|tube|crunch>     --warmth-mix <0..1>");
+    eprintln!("  --dust <0..1>         --dust-mode <mpc|vinyl|lofi>         --dust-mix <0..1>");
+    eprintln!("  --air <0..1>          --air-mode <fresh|silk|muff>         --air-mix <0..1>");
+    eprintln!("  --wobble <0..1>       --wobble-mode <wow|tape|warped>      --wobble-mix <0..1>");
+    eprintln!("  --noise <0..1>        --noise-mode <tape|vinyl|pink|muff>  --noise-mix <0..1>");
+    eprintln!("  --bloom <0..1>        --bloom-mode <room|hall|smile|shimmer> --bloom-mix <0..1>");
     eprintln!("  --out-db <-18..12>");
     eprintln!("  --bypass");
 }
@@ -194,6 +306,65 @@ fn parse_f32(args: &[String], idx: usize, flag: &str) -> Result<f32, String> {
         .map_err(|_| format!("invalid float for {flag}: {val}"))
 }
 
+fn parse_mode(
+    args: &[String],
+    idx: usize,
+    flag: &str,
+    params: &mut SummertimeParams,
+) -> Result<(), String> {
+    let val = next_arg(args, idx, flag)?.to_ascii_lowercase();
+    match (flag, val.as_str()) {
+        ("--warmth-mode", "tape") => params.warmth_mode = WarmthMode::Tape,
+        ("--warmth-mode", "tube") => params.warmth_mode = WarmthMode::Tube,
+        ("--warmth-mode", "crunch") => params.warmth_mode = WarmthMode::Crunch,
+        ("--dust-mode", "mpc") => params.dust_mode = DustMode::Mpc,
+        ("--dust-mode", "vinyl") => params.dust_mode = DustMode::Vinyl,
+        ("--dust-mode", "lofi") => params.dust_mode = DustMode::Lofi,
+        ("--air-mode", "fresh") => params.air_mode = AirMode::Fresh,
+        ("--air-mode", "silk") => params.air_mode = AirMode::Silk,
+        ("--air-mode", "muff") => params.air_mode = AirMode::Muff,
+        ("--wobble-mode", "wow") => params.wobble_mode = WobbleMode::Wow,
+        ("--wobble-mode", "tape") => params.wobble_mode = WobbleMode::Tape,
+        ("--wobble-mode", "warped") => params.wobble_mode = WobbleMode::Warped,
+        ("--noise-mode", "tape") => params.noise_mode = NoiseMode::Tape,
+        ("--noise-mode", "vinyl") => params.noise_mode = NoiseMode::Vinyl,
+        ("--noise-mode", "pink") => params.noise_mode = NoiseMode::Pink,
+        ("--noise-mode", "muff") => params.noise_mode = NoiseMode::Muff,
+        ("--bloom-mode", "room") => params.bloom_mode = BloomMode::Room,
+        ("--bloom-mode", "hall") => params.bloom_mode = BloomMode::Hall,
+        ("--bloom-mode", "smile") => params.bloom_mode = BloomMode::Smile,
+        ("--bloom-mode", "shimmer") => params.bloom_mode = BloomMode::Shimmer,
+        _ => return Err(format!("invalid value for {flag}: {val}")),
+    }
+    Ok(())
+}
+
+fn parse_float_param(
+    args: &[String],
+    idx: usize,
+    flag: &str,
+    params: &mut SummertimeParams,
+) -> Result<bool, String> {
+    let target = match flag {
+        "--warmth" => &mut params.warmth,
+        "--warmth-mix" => &mut params.warmth_mix,
+        "--dust" => &mut params.dust,
+        "--dust-mix" => &mut params.dust_mix,
+        "--air" => &mut params.air,
+        "--air-mix" => &mut params.air_mix,
+        "--wobble" => &mut params.wobble,
+        "--wobble-mix" => &mut params.wobble_mix,
+        "--noise" => &mut params.noise,
+        "--noise-mix" => &mut params.noise_mix,
+        "--bloom" => &mut params.bloom,
+        "--bloom-mix" => &mut params.bloom_mix,
+        "--out-db" => &mut params.out_gain_db,
+        _ => return Ok(false),
+    };
+    *target = parse_f32(args, idx, flag)?;
+    Ok(true)
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
     if args.len() <= 1 {
@@ -208,7 +379,8 @@ fn run() -> Result<(), String> {
 
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
+        let flag = args[i].as_str();
+        match flag {
             "--help" | "-h" => {
                 print_usage();
                 return Ok(());
@@ -230,48 +402,22 @@ fn run() -> Result<(), String> {
                 params = find_preset(&name).ok_or_else(|| format!("unknown preset: {name}"))?;
                 i += 2;
             }
-            "--warmth" => {
-                params.warmth = parse_f32(&args, i, "--warmth")?;
-                i += 2;
-            }
-            "--wobble" => {
-                params.wobble = parse_f32(&args, i, "--wobble")?;
-                i += 2;
-            }
-            "--dust" => {
-                params.dust = parse_f32(&args, i, "--dust")?;
-                i += 2;
-            }
-            "--air" => {
-                params.air = parse_f32(&args, i, "--air")?;
-                i += 2;
-            }
-            "--noise" => {
-                params.noise = parse_f32(&args, i, "--noise")?;
-                i += 2;
-            }
-            "--noise-mode" => {
-                let mode = next_arg(&args, i, "--noise-mode")?.to_ascii_lowercase();
-                params.noise_mode = match mode.as_str() {
-                    "tape" => NoiseMode::Tape,
-                    "vinyl" => NoiseMode::Vinyl,
-                    _ => return Err(format!("invalid noise mode: {mode}")),
-                };
-                i += 2;
-            }
-            "--mix" => {
-                params.mix = parse_f32(&args, i, "--mix")?;
-                i += 2;
-            }
-            "--out-db" => {
-                params.out_gain_db = parse_f32(&args, i, "--out-db")?;
+            "--warmth-mode" | "--dust-mode" | "--air-mode" | "--wobble-mode" | "--noise-mode"
+            | "--bloom-mode" => {
+                parse_mode(&args, i, flag, &mut params)?;
                 i += 2;
             }
             "--bypass" => {
                 params.bypass = true;
                 i += 1;
             }
-            other => return Err(format!("unknown argument: {other}")),
+            other => {
+                if parse_float_param(&args, i, other, &mut params)? {
+                    i += 2;
+                } else {
+                    return Err(format!("unknown argument: {other}"));
+                }
+            }
         }
     }
 
@@ -407,22 +553,22 @@ fn run_demo_suite(dir: &Path) -> Result<(), String> {
         DemoFixture {
             stem: "drums",
             synth: synth_drums,
-            presets: &["Dusty Break", "Golden Punch", "Summer Glue"],
+            presets: &["dusty break", "golden punch", "summer glue"],
         },
         DemoFixture {
             stem: "rhodes",
             synth: synth_rhodes,
-            presets: &["Rhodes Breeze", "Old Cassette", "Vinyl Rhodes"],
+            presets: &["rhodes breeze", "old cassette", "vinyl rhodes"],
         },
         DemoFixture {
             stem: "guitar",
             synth: synth_guitar,
-            presets: &["Sunlit Guitar", "Air & Shine"],
+            presets: &["sunlit guitar", "air & shine"],
         },
         DemoFixture {
             stem: "bass",
             synth: synth_bass,
-            presets: &["Warm Sub Glue"],
+            presets: &["warm sub glue"],
         },
     ];
 
