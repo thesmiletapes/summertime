@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use nice_plug::prelude::*;
 use nice_plug_egui::{
-    create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier,
+    create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, GlConfig, GraphicsConfig,
+    RepaintNotifier,
 };
 use summertime_dsp::SummertimeDsp;
 
@@ -61,10 +62,20 @@ impl Plugin for SummertimePlugin {
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        #[allow(deprecated)]
+        let gl_config = GlConfig {
+            vsync: false,
+            ..Default::default()
+        };
         create_egui_editor(
             self.editor_state.clone(),
             self.repaint_notifier.clone(),
-            EguiNiceSettings::new().with_tile("summertime"),
+            EguiNiceSettings::new()
+                .with_tile("summertime")
+                .with_graphics_config(GraphicsConfig {
+                    gl_config,
+                    ..Default::default()
+                }),
             SummertimeEditor::new(self.params.clone(), self.telemetry.clone()),
         )
     }
@@ -104,6 +115,11 @@ impl Plugin for SummertimePlugin {
         let telemetry = self.dsp.process(first[0], rest[0], &dsp_params);
         self.telemetry
             .record_block(telemetry.out_peak, telemetry.noise_activity);
+        if self.editor_state.is_open()
+            && (telemetry.out_peak > 0.001 || telemetry.noise_activity > 0.001)
+        {
+            self.repaint_notifier.request_repaint();
+        }
         ProcessStatus::Normal
     }
 }
