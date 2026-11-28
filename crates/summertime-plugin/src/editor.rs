@@ -24,7 +24,7 @@ pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(680.0, 360.0);
 const METER_SILENCE_THRESHOLD: f32 = 0.001;
 const METER_DECAY_RATE: f32 = 14.0;
 const MACRO_KNOB_DIAMETER: f32 = 64.0;
-const MIX_KNOB_DIAMETER: f32 = 32.0;
+const MIX_KNOB_DIAMETER: f32 = 34.0;
 const OUT_KNOB_DIAMETER: f32 = 30.0;
 
 /// Custom `680x360` minimalist lo-fi editor rendered with `egui::Painter`.
@@ -130,7 +130,7 @@ impl NiceEguiApp for SummertimeEditor {
             left: 16,
             right: 16,
             top: 10,
-            bottom: 8,
+            bottom: 10,
         });
 
         egui::CentralPanel::default()
@@ -143,9 +143,9 @@ impl NiceEguiApp for SummertimeEditor {
                 ui.visuals_mut().override_text_color = Some(INK_PRIMARY);
 
                 draw_header(ui, self.out_meter);
-                ui.add_space(5.0);
+                ui.add_space(6.0);
                 draw_subtle_rule(ui);
-                ui.add_space(14.0);
+                ui.add_space(16.0);
 
                 let (hero_interacting, hero_animating, hero_module_active) = draw_hero(
                     ui,
@@ -160,14 +160,14 @@ impl NiceEguiApp for SummertimeEditor {
                 animating |= hero_animating;
                 any_module_active |= hero_module_active;
 
-                ui.add_space(12.0);
-                draw_subtle_rule(ui);
-                ui.add_space(6.0);
-
-                let out_knob_state =
-                    draw_footer(ui, &self.params.out_gain, &mut self.out_knob, &setter, dt);
-                interacting |= out_knob_state.interacting;
-                animating |= out_knob_state.animating;
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    let out_knob_state =
+                        draw_footer(ui, &self.params.out_gain, &mut self.out_knob, &setter, dt);
+                    interacting |= out_knob_state.interacting;
+                    animating |= out_knob_state.animating;
+                    ui.add_space(8.0);
+                    draw_subtle_rule(ui);
+                });
             });
 
         if interacting || animating || signal_active || any_module_active {
@@ -459,7 +459,7 @@ where
 
     ui.vertical_centered(|ui| {
         let (title_rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::hover());
         paint_module_title(
             ui,
             title_rect,
@@ -475,7 +475,7 @@ where
             draw_noise_breathing_dot(ui.painter(), dot_center, audio_env);
         }
 
-        ui.add_space(10.0);
+        ui.add_space(14.0);
 
         let macro_center = egui::pos2(
             ui.max_rect().center().x,
@@ -508,10 +508,10 @@ where
         interacting |= macro_out.interacting;
         animating |= macro_out.animating;
 
-        ui.add_space(10.0);
+        ui.add_space(14.0);
         draw_mode_segmented(ui, col_id.with("mode"), mode_param, modes, accent, setter);
 
-        ui.add_space(8.0);
+        ui.add_space(12.0);
         let mix_out = draw_knob(
             ui,
             col_id.with("mix"),
@@ -526,7 +526,7 @@ where
         interacting |= mix_out.interacting;
         animating |= mix_out.animating;
 
-        ui.add_space(2.0);
+        ui.add_space(3.0);
         ui.add(
             egui::Label::new(egui::RichText::new("mix").size(10.5).color(INK_SECONDARY))
                 .selectable(false),
