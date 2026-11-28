@@ -28,6 +28,7 @@ use smoother::Smoother;
 use warmth::Warmth;
 use wobble::Wobble;
 
+pub use air::AirMode;
 pub use bloom::BloomMode;
 pub use noise::NoiseMode;
 pub use wobble::{latency_samples_for_rate, WobbleMode};
@@ -41,7 +42,7 @@ pub struct SummertimeParams {
     pub wobble: f32,
     /// Vintage sampler bit-depth / SRR (`0.0 ..= 1.0`).
     pub dust: f32,
-    /// Bipolar tone shaper (`-1.0 ..= 1.0`).
+    /// Dynamic HF exciter / warm tone filter (`0.0 ..= 1.0`).
     pub air: f32,
     /// Procedural noise amount (`0.0 ..= 1.0`).
     pub noise: f32,
@@ -121,7 +122,7 @@ impl ParamSmoothers {
         self.warmth.set_target(p.warmth.clamp(0.0, 1.0));
         self.wobble.set_target(p.wobble.clamp(0.0, 1.0));
         self.dust.set_target(p.dust.clamp(0.0, 1.0));
-        self.air.set_target(p.air.clamp(-1.0, 1.0));
+        self.air.set_target(p.air.clamp(0.0, 1.0));
         self.noise.set_target(p.noise.clamp(0.0, 1.0));
         self.mix.set_target(p.mix.clamp(0.0, 1.0));
         self.out_gain_db
@@ -133,7 +134,7 @@ impl ParamSmoothers {
         self.warmth.reset(p.warmth.clamp(0.0, 1.0));
         self.wobble.reset(p.wobble.clamp(0.0, 1.0));
         self.dust.reset(p.dust.clamp(0.0, 1.0));
-        self.air.reset(p.air.clamp(-1.0, 1.0));
+        self.air.reset(p.air.clamp(0.0, 1.0));
         self.noise.reset(p.noise.clamp(0.0, 1.0));
         self.mix.reset(p.mix.clamp(0.0, 1.0));
         self.out_gain_db.reset(p.out_gain_db.clamp(-18.0, 12.0));
@@ -234,7 +235,7 @@ impl SummertimeDsp {
             let wet = self.warmth.process(in_frame, w);
             let wet = self.wobble.process(wet, wb, 1.0, WobbleMode::Tape);
             let wet = self.dust.process(wet, d);
-            let wet = self.air.process(wet, a);
+            let wet = self.air.process(wet, a, 1.0, AirMode::Fresh);
             let (wet, noise_lvl) = self.noise.process(wet, in_frame, n, 1.0, params.noise_mode);
 
             let mixed = if mix >= 1.0 {

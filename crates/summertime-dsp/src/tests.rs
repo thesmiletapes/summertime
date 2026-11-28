@@ -34,7 +34,7 @@ fn dsp_01_no_subnormals_and_silence_convergence() {
         warmth: 0.85,
         wobble: 0.35,
         dust: 0.5,
-        air: -0.6,
+        air: 0.6,
         noise: 0.8,
         noise_mode: NoiseMode::Vinyl,
         mix: 1.0,
@@ -227,55 +227,88 @@ fn sl1_tc_03_warmth_bypass_harmonics_and_autogain() {
 }
 
 #[test]
-fn sl1_tc_04_air_bipolar_profiles() {
+fn sl1_tc_04_air_unipolar_modes() {
     let sr = 48_000.0;
     let mut dsp = SummertimeDsp::new();
     dsp.prepare(sr, 4096);
+    let latency = dsp.latency_samples();
 
-    let measure_gain_db = |dsp: &mut SummertimeDsp, air_val: f32, freq_hz: f32| -> f32 {
-        dsp.reset();
-        let params = SummertimeParams {
-            air: air_val,
-            ..SummertimeParams::default()
-        };
-        dsp.snap_params(&params);
-        let len = 4800;
-        let mut l: Vec<f32> = (0..len)
-            .map(|i| 0.4 * (TAU * freq_hz * i as f32 / sr).sin())
-            .collect();
-        let mut r = l.clone();
-        dsp.process(&mut l, &mut r, &params);
-        let steady = &l[2400..];
-        let out_rms = rms(steady);
-        let in_rms = 0.4 * core::f32::consts::FRAC_1_SQRT_2;
+    // 1. End-to-end DSP bypass when air = 0.0 (after PDC latency).
+    let bypass_params = SummertimeParams::default();
+    dsp.snap_params(&bypass_params);
+    let len = 4800;
+    let src: Vec<f32> = (0..len)
+        .map(|i| 0.4 * (TAU * 10_000.0 * i as f32 / sr).sin())
+        .collect();
+    let mut l = src.clone();
+    let mut r = src.clone();
+    dsp.process(&mut l, &mut r, &bypass_params);
+    for i in latency..len {
+        assert!((l[i] - src[i - latency]).abs() < 1e-6);
+    }
+
+    // 2. End-to-end Fresh Air: enriches 4 kHz harmonics and boosts quiet HF without sibilant blowup.
+    dsp.reset();
+    let fresh_params = SummertimeParams {
+        air: 1.0,
+        ..SummertimeParams::default()
+    };
+    dsp.snap_params(&fresh_params);
+    let mut wb_l: Vec<f32> = (0..len)
+        .map(|i| {
+            0.25 * (TAU * 200.0 * i as f32 / sr).sin()
+                + 0.25 * (TAU * 4200.0 * i as f32 / sr).sin()
+                + 0.08 * (TAU * 12_000.0 * i as f32 / sr).sin()
+        })
+        .collect();
+    let mut wb_r = wb_l.clone();
+    dsp.process(&mut wb_l, &mut wb_r, &fresh_params);
+    let steady = &wb_l[2400..4800];
+    let h1_mid = dft_mag(steady, 4200.0, sr);
+    let h2_mid = dft_mag(steady, 8400.0, sr);
+    let hf_out = dft_mag(steady, 12_000.0, sr);
+    assert!(
+        h2_mid > h1_mid * 0.01,
+        "Fresh Air missing harmonic enrichment (h2={h2_mid}, h1={h1_mid})"
+    );
+    assert!(
+        hf_out > 0.08 * 1.4,
+        "Fresh Air failed to lift 12 kHz content: hf_out={hf_out}"
+    );
+
+    // 3. Direct AirMode checks on wideband/HF/sibilant signals: Fresh, Silk, Muff.
+    let measure_air_db = |air: &mut air::Air, mode: AirMode, freq_hz: f32, amp: f32| -> f32 {
+        air.prepare(sr);
+        let mut out = Vec::with_capacity(len);
+        for i in 0..len {
+            let x = amp * (TAU * freq_hz * i as f32 / sr).sin();
+            out.push(air.process([x, x], 1.0, 1.0, mode)[0]);
+        }
+        let out_rms = rms(&out[2400..]);
+        let in_rms = amp * core::f32::consts::FRAC_1_SQRT_2;
         20.0 * (out_rms / in_rms).log10()
     };
 
-    // Center bypass = 0 dB across bands.
-    assert!(measure_gain_db(&mut dsp, 0.0, 10_000.0).abs() < 1e-4);
-
-    // Left (-1.0): strong LPF attenuation at 10 kHz, flat near 100 Hz.
-    let lpf_low = measure_gain_db(&mut dsp, -1.0, 100.0);
-    let lpf_high = measure_gain_db(&mut dsp, -1.0, 10_000.0);
+    let mut air_mod = air::Air::new();
+    let fresh_quiet_hf = measure_air_db(&mut air_mod, AirMode::Fresh, 12_000.0, 0.05);
+    let fresh_loud_sib = measure_air_db(&mut air_mod, AirMode::Fresh, 7000.0, 0.85);
     assert!(
-        lpf_low.abs() < 0.3,
-        "air=-1.0 low gain unexpected: {lpf_low:.2} dB"
-    );
-    assert!(
-        lpf_high < -15.0,
-        "air=-1.0 high cut insufficient: {lpf_high:.2} dB"
+        fresh_quiet_hf > 3.0 && fresh_loud_sib < fresh_quiet_hf - 2.5,
+        "Fresh sibilance leveling failed: quiet={fresh_quiet_hf:.2} dB, loud={fresh_loud_sib:.2} dB"
     );
 
-    // Right (+1.0): dip around 300 Hz, silky boost at 12 kHz without resonant blowup.
-    let air_mid = measure_gain_db(&mut dsp, 1.0, 300.0);
-    let air_high = measure_gain_db(&mut dsp, 1.0, 12_000.0);
+    let silk_dip = measure_air_db(&mut air_mod, AirMode::Silk, 280.0, 0.25);
+    let silk_hf = measure_air_db(&mut air_mod, AirMode::Silk, 13_000.0, 0.06);
     assert!(
-        air_mid < -1.2 && air_mid > -2.6,
-        "air=+1.0 300 Hz dip unexpected: {air_mid:.2} dB"
+        silk_dip < -1.0 && silk_hf > 3.0,
+        "Silk profile unexpected: dip_280={silk_dip:.2} dB, hf_13k={silk_hf:.2} dB"
     );
+
+    let muff_low = measure_air_db(&mut air_mod, AirMode::Muff, 100.0, 0.35);
+    let muff_high = measure_air_db(&mut air_mod, AirMode::Muff, 10_000.0, 0.35);
     assert!(
-        air_high > 2.5 && air_high < 5.5,
-        "air=+1.0 12 kHz boost unexpected: {air_high:.2} dB"
+        muff_low.abs() < 0.6 && muff_high < -15.0,
+        "Muff LPF unexpected: low={muff_low:.2} dB, high={muff_high:.2} dB"
     );
 }
 
