@@ -136,7 +136,7 @@ impl NiceEguiApp for SummertimeEditor {
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ui, |ui| {
-                let bg_rect = ui.ctx().screen_rect();
+                let bg_rect = ui.ctx().content_rect();
                 let texture = ensure_paper_texture(ui.ctx(), &mut state.paper_texture);
                 paint_paper_background(ui.painter(), bg_rect, texture);
 
