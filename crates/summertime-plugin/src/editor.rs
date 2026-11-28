@@ -13,7 +13,7 @@ use crate::ui_anim::{
 };
 use crate::ui_knob::{draw_knob, KnobOutput, KnobState};
 use crate::ui_theme::{
-    ensure_paper_texture, install_fonts, paint_paper_background, ACCENT_AIR, ACCENT_BLOOM,
+    ensure_paper_texture, install_theme, paint_paper_background, ACCENT_AIR, ACCENT_BLOOM,
     ACCENT_DUST, ACCENT_NOISE, ACCENT_WARMTH, ACCENT_WOBBLE, BG_CARD, BG_PAPER, BG_PAPER_RGBA,
     INK_PRIMARY, INK_SECONDARY, MINT_OK, PEACH_CLIP, TRACK_BG,
 };
@@ -36,7 +36,6 @@ pub struct SummertimeEditor {
     out_knob: KnobState,
     out_meter: f32,
     noise_meter: f32,
-    prev_active: bool,
 }
 
 struct OpenEditorState {
@@ -82,7 +81,6 @@ impl SummertimeEditor {
             out_knob,
             out_meter: 0.0,
             noise_meter: 0.0,
-            prev_active: false,
         }
     }
 }
@@ -94,7 +92,7 @@ impl NiceEguiApp for SummertimeEditor {
         nice_gui_ctx: GuiContext,
         frame: &mut nice_plug_egui::Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
-        install_fonts(&egui_ctx);
+        install_theme(&egui_ctx);
         frame.set_clear_color(BG_PAPER_RGBA);
         self.open_state = Some(OpenEditorState {
             _egui_ctx: egui_ctx,
@@ -106,7 +104,6 @@ impl NiceEguiApp for SummertimeEditor {
 
     fn editor_closed(&mut self) {
         self.open_state = None;
-        self.prev_active = false;
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
@@ -123,47 +120,49 @@ impl NiceEguiApp for SummertimeEditor {
 
         let signal_active =
             self.out_meter > METER_SILENCE_THRESHOLD || self.noise_meter > METER_SILENCE_THRESHOLD;
-        let anim_active = self.prev_active || signal_active;
+        let bypassed = self.params.bypass.value();
 
         let mut interacting = false;
         let mut animating = false;
+        let mut any_module_active = false;
 
         let panel_frame = egui::Frame::NONE.fill(BG_PAPER).inner_margin(egui::Margin {
             left: 16,
             right: 16,
-            top: 12,
-            bottom: 12,
+            top: 10,
+            bottom: 8,
         });
 
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ui, |ui| {
-                let bg_rect = ui.max_rect().expand2(egui::vec2(16.0, 12.0));
+                let bg_rect = ui.max_rect().expand2(egui::vec2(16.0, 10.0));
                 let texture = ensure_paper_texture(ui.ctx(), &mut state.paper_texture);
                 paint_paper_background(ui.painter(), bg_rect, texture);
 
                 ui.visuals_mut().override_text_color = Some(INK_PRIMARY);
 
                 draw_header(ui, self.out_meter);
-                ui.add_space(6.0);
+                ui.add_space(5.0);
                 draw_subtle_rule(ui);
-                ui.add_space(10.0);
+                ui.add_space(14.0);
 
-                let (hero_interacting, hero_animating) = draw_hero(
+                let (hero_interacting, hero_animating, hero_module_active) = draw_hero(
                     ui,
                     &self.params,
                     &mut self.modules,
                     self.noise_meter,
-                    anim_active,
+                    bypassed,
                     &setter,
                     dt,
                 );
                 interacting |= hero_interacting;
                 animating |= hero_animating;
+                any_module_active |= hero_module_active;
 
-                ui.add_space(10.0);
+                ui.add_space(12.0);
                 draw_subtle_rule(ui);
-                ui.add_space(8.0);
+                ui.add_space(6.0);
 
                 let out_knob_state =
                     draw_footer(ui, &self.params.out_gain, &mut self.out_knob, &setter, dt);
@@ -171,8 +170,7 @@ impl NiceEguiApp for SummertimeEditor {
                 animating |= out_knob_state.animating;
             });
 
-        self.prev_active = interacting || animating;
-        if self.prev_active || signal_active {
+        if interacting || animating || signal_active || any_module_active {
             ui.ctx().request_repaint();
         }
     }
@@ -290,12 +288,13 @@ fn draw_hero(
     params: &SummertimeHostParams,
     modules: &mut [ModuleUiState; 6],
     noise_meter: f32,
-    anim_active: bool,
+    bypassed: bool,
     setter: &ParamSetter<'_>,
     dt: f32,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     let mut interacting = false;
     let mut animating = false;
+    let mut any_module_active = false;
 
     let [warmth_s, dust_s, air_s, wobble_s, noise_s, bloom_s] = modules;
 
@@ -315,7 +314,7 @@ fn draw_hero(
             &params.warmth_mix,
             warmth_s,
             0.0,
-            anim_active,
+            bypassed,
             setter,
             dt,
         );
@@ -334,7 +333,7 @@ fn draw_hero(
             &params.dust_mix,
             dust_s,
             0.0,
-            anim_active,
+            bypassed,
             setter,
             dt,
         );
@@ -353,7 +352,7 @@ fn draw_hero(
             &params.air_mix,
             air_s,
             0.0,
-            anim_active,
+            bypassed,
             setter,
             dt,
         );
@@ -372,7 +371,7 @@ fn draw_hero(
             &params.wobble_mix,
             wobble_s,
             0.0,
-            anim_active,
+            bypassed,
             setter,
             dt,
         );
@@ -392,7 +391,7 @@ fn draw_hero(
             &params.noise_mix,
             noise_s,
             noise_meter,
-            anim_active,
+            bypassed,
             setter,
             dt,
         );
@@ -412,18 +411,19 @@ fn draw_hero(
             &params.bloom_mix,
             bloom_s,
             0.0,
-            anim_active,
+            bypassed,
             setter,
             dt,
         );
 
-        for out in [r0, r1, r2, r3, r4, r5] {
+        for (out, active) in [r0, r1, r2, r3, r4, r5] {
             interacting |= out.interacting;
             animating |= out.animating;
+            any_module_active |= active;
         }
     });
 
-    (interacting, animating)
+    (interacting, animating, any_module_active)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -438,10 +438,10 @@ fn draw_module_column<M>(
     mix_param: &FloatParam,
     state: &mut ModuleUiState,
     audio_env: f32,
-    anim_active: bool,
+    bypassed: bool,
     setter: &ParamSetter<'_>,
     dt: f32,
-) -> KnobOutput
+) -> (KnobOutput, bool)
 where
     M: Enum + Copy + PartialEq + Send + Sync + 'static,
 {
@@ -453,18 +453,29 @@ where
         .iter()
         .position(|(variant, _)| *variant == active_mode)
         .unwrap_or(0);
+    let module_active = !bypassed
+        && macro_param.modulated_normalized_value() > METER_SILENCE_THRESHOLD
+        && mix_param.modulated_normalized_value() > METER_SILENCE_THRESHOLD;
 
     ui.vertical_centered(|ui| {
         let (title_rect, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
-        paint_module_title(ui, title_rect, title, kind, &state.anim_state, INK_PRIMARY);
+        paint_module_title(
+            ui,
+            title_rect,
+            title,
+            kind,
+            module_active,
+            &state.anim_state,
+            INK_PRIMARY,
+        );
 
         if kind == ModuleKind::Noise {
             let dot_center = egui::pos2(title_rect.center().x + 25.0, title_rect.center().y);
             draw_noise_breathing_dot(ui.painter(), dot_center, audio_env);
         }
 
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
         let macro_center = egui::pos2(
             ui.max_rect().center().x,
@@ -479,7 +490,7 @@ where
             mode_idx,
             audio_env,
             dt,
-            anim_active,
+            module_active,
             &mut state.anim_state,
         );
 
@@ -516,13 +527,19 @@ where
         animating |= mix_out.animating;
 
         ui.add_space(2.0);
-        ui.label(egui::RichText::new("mix").size(10.5).color(INK_SECONDARY));
+        ui.add(
+            egui::Label::new(egui::RichText::new("mix").size(10.5).color(INK_SECONDARY))
+                .selectable(false),
+        );
     });
 
-    KnobOutput {
-        animating,
-        interacting,
-    }
+    (
+        KnobOutput {
+            animating,
+            interacting,
+        },
+        module_active,
+    )
 }
 
 fn draw_noise_breathing_dot(painter: &egui::Painter, center: egui::Pos2, noise_env: f32) {
@@ -655,7 +672,10 @@ fn draw_footer(
     };
 
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("out").size(12.0).color(INK_PRIMARY));
+        ui.add(
+            egui::Label::new(egui::RichText::new("out").size(12.0).color(INK_PRIMARY))
+                .selectable(false),
+        );
         ui.add_space(6.0);
 
         out_result = draw_knob(
@@ -672,11 +692,14 @@ fn draw_footer(
 
         ui.add_space(6.0);
         let readout = out_param.to_string().to_lowercase();
-        ui.label(
-            egui::RichText::new(readout)
-                .family(egui::FontFamily::Monospace)
-                .size(11.5)
-                .color(INK_SECONDARY),
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(readout)
+                    .family(egui::FontFamily::Monospace)
+                    .size(11.5)
+                    .color(INK_SECONDARY),
+            )
+            .selectable(false),
         );
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -707,28 +730,57 @@ fn draw_help_button(ui: &mut egui::Ui) {
         INK_PRIMARY,
     );
 
-    resp.on_hover_ui(|ui| {
-        ui.set_min_width(156.0);
-        egui::Grid::new("help_hints_grid")
-            .num_columns(2)
-            .spacing([12.0, 3.0])
-            .show(ui, |ui| {
-                for (gesture, action) in [
-                    ("drag", "adjust"),
-                    ("shift / ctrl", "fine"),
-                    ("double-click", "reset"),
-                    ("scroll", "nudge"),
-                    ("click dot", "mode"),
-                ] {
-                    ui.label(
-                        egui::RichText::new(gesture)
-                            .family(egui::FontFamily::Monospace)
-                            .size(10.5)
-                            .color(INK_PRIMARY),
-                    );
-                    ui.label(egui::RichText::new(action).size(10.5).color(INK_SECONDARY));
-                    ui.end_row();
-                }
+    if resp.hovered() {
+        let card_pos = egui::pos2(rect.right() - 188.0, rect.top() - 108.0);
+        let card_frame = egui::Frame::NONE
+            .fill(BG_PAPER)
+            .stroke(egui::Stroke::new(1.0, TRACK_BG))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .shadow(egui::Shadow {
+                offset: [0, 2],
+                blur: 8,
+                spread: 0,
+                color: egui::Color32::from_black_alpha(18),
             });
-    });
+
+        egui::Area::new(ui.make_persistent_id("help_card_area"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(card_pos)
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                card_frame.show(ui, |ui| {
+                    ui.set_min_width(166.0);
+                    egui::Grid::new("help_hints_grid")
+                        .num_columns(2)
+                        .spacing([12.0, 3.0])
+                        .show(ui, |ui| {
+                            for (gesture, action) in [
+                                ("drag", "adjust"),
+                                ("shift / ctrl", "fine"),
+                                ("double-click", "reset"),
+                                ("scroll", "nudge"),
+                                ("click dot", "mode"),
+                            ] {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(gesture)
+                                            .family(egui::FontFamily::Monospace)
+                                            .size(10.5)
+                                            .color(INK_PRIMARY),
+                                    )
+                                    .selectable(false),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(action).size(10.5).color(INK_SECONDARY),
+                                    )
+                                    .selectable(false),
+                                );
+                                ui.end_row();
+                            }
+                        });
+                });
+            });
+    }
 }
