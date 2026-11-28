@@ -4,13 +4,13 @@
 
 ## 1. ПРОДУКТ И СТЕК
 
-**`summertime`** - минималистичный lo-fi плагин (`Warmth -> Wobble -> Dust -> Air -> Noise -> Mix -> Out Gain`) для Windows 11 (x64) в форматах **VST3 + CLAP**.
+**`summertime`** - минималистичный lo-fi плагин (`warmth -> dust -> air -> wobble -> noise -> bloom -> out`) для Windows 11 (x64) в форматах **VST3 + CLAP**.
 
 | Слой | Решение | Примечание |
 | --- | --- | --- |
 | Язык | Rust (stable) | Zero-alloc в `process()`, проверка через `assert_process_allocs` |
 | Плагин-фреймворк | `nice-plug` (`RustAudio/nice-plug`, Codeberg) | Активный форк `nih-plug`; фиксируется по commit hash в `Cargo.toml` |
-| GUI | `nice-plug-egui` (`egui::Painter`) | Окно `580x340`, умный repaint; `nih_plug_egui` не используется |
+| GUI | `nice-plug-egui` (`egui::Painter`) | Окно `680x360`, строчный нейминг, умный repaint; `nih_plug_egui` не используется |
 | DSP-ядро | Самописный крейт `summertime-dsp` | Pure Rust без GUI/DAW-зависимостей и без `rill-lofi` |
 | Целевая DAW | FL Studio 2026 | `C:\Program Files\Image-Line\FL Studio 2026` |
 | Лицензия | MIT (цель) / GPLv3 (fallback) | VST 3.8 SDK под MIT; финал зависит от аудита крейтов в Слайсе 5 |
@@ -19,8 +19,9 @@
 
 - В `process()` запрещены аллокации, блокировки, I/O и паники.
 - Обязательна защита от денормалов: RAII-гард FTZ/DAZ (`core::arch::x86_64`) + явное зануление субнормалов в состояниях IIR/огибающей.
-- В MVP нет текстовых полей (`TextEdit`): пресеты переключаются только кнопками `← [ Название ▾ ] →`.
-- Все параметры хоста непрерывные (`FloatParam` без грубого `step_size`), а из GUI обновляются атомарно: `begin_set_parameter -> set_parameter_normalized -> end_set_parameter`.
+- В MVP нет текстовых полей (`TextEdit`): пресеты переключаются только кнопками `← [ название пресета ▾ ] →`.
+- Все непрерывные параметры хоста без грубого `step_size`, а из GUI обновляются атомарно: `begin_set_parameter -> set_parameter_normalized -> end_set_parameter`.
+- Кнопка `bypass` скрыта из UI; используется стандартный `BoolParam` с `.make_bypass()` для бесшовного байпаса средствами хоста.
 
 ## 2. КАРТА ДОКУМЕНТАЦИИ И СЛАЙСОВ
 
@@ -28,9 +29,9 @@
 
 1. [MAIN-SPEC.md](MAIN-SPEC.md) - финальное ТЗ, параметры, DSP-тракт, UX/UI и свод рисков.
 2. [SLICE-01-ENV-AND-DSP-CORE.md](docs/SLICES/SLICE-01-ENV-AND-DSP-CORE.md) - среда Rust, линтеры, `summertime-dsp`, CLI для `.wav`, unit-тесты DSP.
-3. [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](docs/SLICES/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) - каркас `nice-plug`, 9 параметров, сборка VST3/CLAP, интеграционный gate в FL Studio 2026.
-4. [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](docs/SLICES/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) - кастомный UI `580x340`, 5 ручек, `Mix`/`Out`, `Tape/Vinyl`, пружина 60 fps, умный repaint, HiDPI.
-5. [SLICE-04-PRESETS-AND-PROFILING.md](docs/SLICES/SLICE-04-PRESETS-AND-PROFILING.md) - 10 встроенных пресетов, атомарный Undo, профилирование CPU `< 2%` и RAM `< 20` МБ.
+3. [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](docs/SLICES/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) - каркас `nice-plug`, 20 параметров, сборка VST3/CLAP, интеграционный gate в FL Studio 2026.
+4. [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](docs/SLICES/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) - кастомный UI `680x360`, 6 модулей (`macro` + `mode` + `mix`), `out`, пружина 60 fps, умный repaint, HiDPI.
+5. [SLICE-04-PRESETS-AND-PROFILING.md](docs/SLICES/SLICE-04-PRESETS-AND-PROFILING.md) - 10 встроенных пресетов, атомарный Undo, профилирование CPU `< 3%` и RAM `< 20` МБ.
 6. [SLICE-05-VALIDATION-AND-RELEASE.md](docs/SLICES/SLICE-05-VALIDATION-AND-RELEASE.md) - `clap-validator`, VST3 `validator`, аудит лицензий, `README.md`, `.zip`-релиз.
 
 **Правило перехода:** переход к следующему слайсу запрещен, пока не пройдены все автоматические и ручные проверки (Gate) текущего слайса.
@@ -105,13 +106,14 @@ npx --yes markdownlint-cli2 "**/*.md"
 | `warmth` | модуль сатурации (2x IIR) и авто-гейн |
 | `wobble` | модуль wow & flutter и дробная линия задержки |
 | `dust` | модуль сэмплер-кранча (bit-crush, SRR, пост-LPF) |
-| `air` | биполярный тон-шейпер (TPT SVF LPF / High-Shelf) |
-| `noise` | процедурный генератор шума `Tape / Vinyl` и envelope follower |
-| `master` | `Mix`, `Out Gain`, `Bypass`, защитный лимит |
+| `air` | динамический ВЧ-эксайтер и красящий фильтр (`fresh`, `silk`, `muff`) |
+| `noise` | процедурный генератор шума (`tape`, `vinyl`, `pink`, `muff`) |
+| `bloom` | модуль пространства (`room`, `hall`, `smile`, `shimmer`) |
+| `master` | `out`, `bypass`, защитный лимит |
 | `plugin` | интеграция `nice-plug`, экспорт VST3/CLAP, PDC, `assert_process_allocs` |
-| `params` | таблица из 9 параметров, сглаживание, Hint Bar форматтеры |
+| `params` | таблица из 20 параметров, сглаживание, Hint Bar форматтеры |
 | `presets` | таблица из 10 встроенных пресетов и атомарный сброс/выбор |
-| `ui` | окно `580x340`, `egui::Painter`, ручки, пружина, умный repaint, HiDPI |
+| `ui` | окно `680x360`, `egui::Painter`, ручки, пружина, умный repaint, HiDPI |
 | `test` | тестовые сценарии, фикстуры, проверка валидаторов |
 | `docs` | вся документация проекта |
 | `ci` | пайплайны и скрипты прогона проверок |
