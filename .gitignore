@@ -1,0 +1,17 @@
+# Rust build artifacts (keep Cargo.lock tracked!)
+target/
+**/*.rs.bk
+*.pdb
+
+# Plugin release bundles and local audio test assets
+dist/
+*.zip
+*.wav
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+node_modules/

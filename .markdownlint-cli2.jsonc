@@ -1,0 +1,17 @@
+{
+  "ignores": [
+    "target/**",
+    "node_modules/**",
+    "dist/**",
+    "EXAMPLE-COMMIT-STYLE-GUIDE.md"
+  ],
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD024": {
+      "siblings_only": true
+    },
+    "MD033": false,
+    "MD041": true
+  }
+}
