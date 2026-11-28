@@ -1,30 +1,91 @@
-use egui::{Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureOptions};
+use egui::{
+    Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily, Painter, Rect, Rgba,
+    TextureHandle, TextureOptions,
+};
 
-/// Warm off-white paper background (`#F8F6F4`).
-pub const BG_PAPER: Color32 = Color32::from_rgb(0xF8, 0xF6, 0xF4);
+/// Warm summer paper background (`#F6F2EC`).
+pub const BG_PAPER: Color32 = Color32::from_rgb(0xF6, 0xF2, 0xEC);
 
-/// Primary ink color for labels, outlines, and indicators (`#1A1A1A`).
-pub const INK_PRIMARY: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
+/// Linear-space RGBA clear color matching `BG_PAPER` (`#F6F2EC`) for `frame.set_clear_color(...)`.
+pub const BG_PAPER_RGBA: Rgba = Rgba::from_rgb(0.922, 0.892, 0.847);
 
-/// Secondary ink color for muted labels and subtle borders (`#333333`).
-pub const INK_SECONDARY: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
+/// Soft elevated card surface (`#EFE9E0`).
+pub const BG_CARD: Color32 = Color32::from_rgb(0xEF, 0xE9, 0xE0);
 
-/// Gradient start accent pink (`#FFA8BC`).
+/// High-contrast primary ink color (`#18181B`).
+pub const INK_PRIMARY: Color32 = Color32::from_rgb(0x18, 0x18, 0x1B);
+
+/// Secondary ink color for muted labels and subtle borders (`#4A4642`).
+pub const INK_SECONDARY: Color32 = Color32::from_rgb(0x4A, 0x46, 0x42);
+
+/// Subtle warm gray for inactive knob tracks and dividers (`#DFD9D0`).
+pub const TRACK_BG: Color32 = Color32::from_rgb(0xDF, 0xD9, 0xD0);
+
+/// Vivid mint status color for normal signal levels (`#3BB296`).
+pub const MINT_OK: Color32 = Color32::from_rgb(0x3B, 0xB2, 0x96);
+
+/// Vivid peach warning color for output clipping above 0.0 dBFS (`#EE895D`).
+pub const PEACH_CLIP: Color32 = Color32::from_rgb(0xEE, 0x89, 0x5D);
+
+/// Legacy gradient start accent pink (`#FFA8BC`).
 pub const ACCENT_PINK: Color32 = Color32::from_rgb(0xFF, 0xA8, 0xBC);
 
-/// Gradient end accent blue (`#90BFF9`).
+/// Legacy gradient end accent blue (`#90BFF9`).
 pub const ACCENT_BLUE: Color32 = Color32::from_rgb(0x90, 0xBF, 0xF9);
 
-/// Mint status color for normal signal levels and `noise` breathing (`#B8E0D2`).
-pub const MINT_OK: Color32 = Color32::from_rgb(0xB8, 0xE0, 0xD2);
-
-/// Peach warning color for output clipping above 0.0 dBFS (`#FFDAB9`).
-pub const PEACH_CLIP: Color32 = Color32::from_rgb(0xFF, 0xDA, 0xB9);
-
-/// Subtle warm gray for inactive knob tracks and dividers.
-pub const TRACK_BG: Color32 = Color32::from_rgb(0xE6, 0xE2, 0xDD);
+/// Module accent gradients `(start, end)`.
+pub const ACCENT_WARMTH: (Color32, Color32) = (
+    Color32::from_rgb(0xF2, 0x8C, 0x6A),
+    Color32::from_rgb(0xE8, 0x64, 0x52),
+);
+pub const ACCENT_DUST: (Color32, Color32) = (
+    Color32::from_rgb(0xD9, 0xA8, 0x5B),
+    Color32::from_rgb(0xB8, 0x84, 0x48),
+);
+pub const ACCENT_AIR: (Color32, Color32) = (
+    Color32::from_rgb(0x7C, 0xBA, 0xF2),
+    Color32::from_rgb(0x4D, 0x96, 0xE0),
+);
+pub const ACCENT_WOBBLE: (Color32, Color32) = (
+    Color32::from_rgb(0xB7, 0x99, 0xE8),
+    Color32::from_rgb(0xEC, 0x8C, 0xB6),
+);
+pub const ACCENT_NOISE: (Color32, Color32) = (
+    Color32::from_rgb(0x6C, 0xC9, 0xB2),
+    Color32::from_rgb(0x3B, 0xB2, 0x96),
+);
+pub const ACCENT_BLOOM: (Color32, Color32) = (
+    Color32::from_rgb(0xEF, 0x8C, 0xA8),
+    Color32::from_rgb(0x7C, 0xB2, 0xEC),
+);
 
 const PAPER_TILE_SIZE: usize = 128;
+
+/// Installs embedded `Space Grotesk` (Proportional) and `JetBrains Mono` (Monospace) fonts.
+pub fn install_fonts(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "space_grotesk".to_owned(),
+        FontData::from_static(include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf")).into(),
+    );
+    fonts.font_data.insert(
+        "jetbrains_mono".to_owned(),
+        FontData::from_static(include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf")).into(),
+    );
+
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "space_grotesk".to_owned());
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "jetbrains_mono".to_owned());
+
+    ctx.set_fonts(fonts);
+}
 
 /// Generates a deterministic tileable paper grain texture once and caches it.
 pub fn ensure_paper_texture<'a>(
@@ -60,7 +121,7 @@ fn build_paper_tile() -> ColorImage {
         state ^= state >> 17;
         state ^= state << 5;
 
-        // Subtle +/- 3 luma grain around BG_PAPER (#F8F6F4).
+        // Subtle +/- 3 luma grain around BG_PAPER (#F6F2EC).
         let grain = ((state & 0xFF) as i16 * 7 / 255) - 3;
         let r = (i16::from(BG_PAPER.r()) + grain).clamp(0, 255) as u8;
         let g = (i16::from(BG_PAPER.g()) + grain).clamp(0, 255) as u8;

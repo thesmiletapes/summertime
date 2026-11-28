@@ -1,9 +1,9 @@
 use std::f32::consts::PI;
 
-use egui::{vec2, Color32, Id, Pos2, Sense, Stroke, Tooltip, Ui};
+use egui::{vec2, Color32, Id, Label, Pos2, RichText, Sense, Stroke, TextWrapMode, Tooltip, Ui};
 use nice_plug::prelude::{FloatParam, Param, ParamSetter};
 
-use crate::ui_theme::{ACCENT_BLUE, ACCENT_PINK, BG_PAPER, INK_PRIMARY, INK_SECONDARY, TRACK_BG};
+use crate::ui_theme::{BG_PAPER, INK_PRIMARY, INK_SECONDARY, TRACK_BG};
 
 const ARC_START_ANGLE: f32 = 2.0 * PI / 3.0; // 7 o'clock in egui screen coords
 const ARC_SWEEP_ANGLE: f32 = 5.0 * PI / 3.0; // 300 deg clockwise to 5 o'clock
@@ -46,6 +46,7 @@ pub struct KnobOutput {
 }
 
 /// Draws a minimalist vector knob with unipolar gradient arc, spring animation, and DAW gestures.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_knob(
     ui: &mut Ui,
     id: Id,
@@ -54,6 +55,8 @@ pub fn draw_knob(
     state: &mut KnobState,
     diameter: f32,
     dt: f32,
+    accent_start: Color32,
+    accent_end: Color32,
 ) -> KnobOutput {
     let (rect, _) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::hover());
     let response = ui.interact(rect, id, Sense::click_and_drag());
@@ -129,11 +132,21 @@ pub fn draw_knob(
         diameter,
         state.display_norm,
         state.hover_t,
+        accent_start,
+        accent_end,
     );
 
     if response.hovered() || response.dragged() {
         Tooltip::for_widget(&response).show(|tooltip_ui| {
-            tooltip_ui.label(param.to_string());
+            tooltip_ui.add(
+                Label::new(
+                    RichText::new(param.to_string())
+                        .monospace()
+                        .size(11.0)
+                        .color(INK_PRIMARY),
+                )
+                .wrap_mode(TextWrapMode::Extend),
+            );
         });
     }
 
@@ -143,7 +156,15 @@ pub fn draw_knob(
     }
 }
 
-fn paint_knob(ui: &Ui, center: Pos2, diameter: f32, norm: f32, hover_t: f32) {
+fn paint_knob(
+    ui: &Ui,
+    center: Pos2,
+    diameter: f32,
+    norm: f32,
+    hover_t: f32,
+    accent_start: Color32,
+    accent_end: Color32,
+) {
     let painter = ui.painter();
     let scale = 1.0 + 0.02 * hover_t.clamp(0.0, 1.0);
     let outer_radius = diameter * 0.5 * scale;
@@ -189,7 +210,7 @@ fn paint_knob(ui: &Ui, center: Pos2, diameter: f32, norm: f32, hover_t: f32) {
         Stroke::new(stroke_width, TRACK_BG),
     );
 
-    // Active gradient arc (#FFA8BC -> #90BFF9).
+    // Active gradient arc.
     let clamped_norm = norm.clamp(0.0, 1.0);
     let active_steps = ((clamped_norm * ARC_SEGMENTS as f32).ceil() as usize).max(1);
     if clamped_norm > 0.002 {
@@ -198,7 +219,7 @@ fn paint_knob(ui: &Ui, center: Pos2, diameter: f32, norm: f32, hover_t: f32) {
             let t1 = ((i + 1) as f32 / active_steps as f32) * clamped_norm;
             let a0 = ARC_START_ANGLE + ARC_SWEEP_ANGLE * t0;
             let a1 = ARC_START_ANGLE + ARC_SWEEP_ANGLE * t1;
-            let color = lerp_color(ACCENT_PINK, ACCENT_BLUE, (t0 + t1) * 0.5);
+            let color = lerp_color(accent_start, accent_end, (t0 + t1) * 0.5);
             painter.line_segment(
                 [
                     center + vec2(a0.cos(), a0.sin()) * arc_radius,
@@ -275,6 +296,7 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_theme::{ACCENT_BLUE, ACCENT_PINK};
 
     #[test]
     fn spring_converges_to_target_at_60fps() {

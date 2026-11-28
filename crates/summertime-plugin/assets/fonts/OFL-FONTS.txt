@@ -1,0 +1,6 @@
+Embedded UI fonts for summertime (SIL Open Font License 1.1):
+
+- SpaceGrotesk-Medium.ttf: Space Grotesk by Florian Karsten (SIL OFL 1.1)
+  https://github.com/floriankarsten/space-grotesk
+- JetBrainsMono-Medium.ttf: JetBrains Mono by JetBrains (SIL OFL 1.1)
+  https://github.com/JetBrains/JetBrainsMono
