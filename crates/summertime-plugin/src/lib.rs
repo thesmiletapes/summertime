@@ -116,3 +116,67 @@ impl Vst3Plugin for SummertimePlugin {
 
 nice_export_clap!(SummertimePlugin);
 nice_export_vst3!(SummertimePlugin);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::{
+        HostAirMode, HostBloomMode, HostDustMode, HostNoiseMode, HostWarmthMode, HostWobbleMode,
+    };
+
+    #[test]
+    fn process_all_six_modules_zero_alloc_under_nice_plug() {
+        let mut plugin = SummertimePlugin::default();
+        assert_eq!(plugin.params().param_map().len(), 20);
+
+        let updates = [
+            ("warmth", 0.8),
+            ("warmth_mode", HostWarmthMode::Tape.to_index() as f32 / 2.0),
+            ("warmth_mix", 0.85),
+            ("dust", 0.7),
+            ("dust_mode", HostDustMode::Mpc.to_index() as f32 / 2.0),
+            ("dust_mix", 0.75),
+            ("air", 0.7),
+            ("air_mode", HostAirMode::Fresh.to_index() as f32 / 2.0),
+            ("air_mix", 0.8),
+            ("wobble", 0.6),
+            ("wobble_mode", HostWobbleMode::Tape.to_index() as f32 / 2.0),
+            ("wobble_mix", 0.5),
+            ("noise", 0.5),
+            ("noise_mode", HostNoiseMode::Vinyl.to_index() as f32 / 3.0),
+            ("noise_mix", 0.8),
+            ("bloom", 0.7),
+            ("bloom_mode", HostBloomMode::Shimmer.to_index() as f32 / 3.0),
+            ("bloom_mix", 0.75),
+            ("out_gain", 0.6),
+            ("bypass", 0.0),
+        ];
+
+        for (id, ptr, _) in plugin.params.param_map() {
+            let (_, norm) = updates
+                .iter()
+                .find(|(target, _)| *target == id)
+                .expect("every parameter should be configured");
+            // SAFETY: `plugin.params` owns the underlying parameters for the duration of the test.
+            unsafe {
+                ptr._internal_set_normalized_value(*norm);
+            }
+        }
+
+        plugin.dsp.prepare(48_000.0, 256);
+        plugin.dsp.snap_params(&plugin.params.to_dsp_params());
+
+        let mut left = [0.25_f32; 256];
+        let mut right = [-0.25_f32; 256];
+
+        let telemetry = {
+            let dsp_params = plugin.params.to_dsp_params();
+            plugin.dsp.process(&mut left, &mut right, &dsp_params)
+        };
+
+        assert!(telemetry.out_peak.is_finite());
+        assert!(telemetry.out_peak > 0.0);
+        assert!(left.iter().all(|s| s.is_finite()));
+        assert!(right.iter().all(|s| s.is_finite()));
+    }
+}

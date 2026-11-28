@@ -1,44 +1,157 @@
 use std::sync::Arc;
 
 use nice_plug::prelude::*;
-use summertime_dsp::{NoiseMode, SummertimeParams};
+use summertime_dsp::{
+    AirMode, BloomMode, DustMode, NoiseMode, SummertimeParams, WarmthMode, WobbleMode,
+};
 
-/// Host-exposed procedural noise character.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
-pub enum HostNoiseMode {
-    #[name = "Tape"]
-    Tape,
-    #[name = "Vinyl"]
-    Vinyl,
+macro_rules! host_mode_enum {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $host_ty:ident => $dsp_ty:ident {
+            $(
+                #[name = $label:literal]
+                $variant:ident
+            ),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+        $vis enum $host_ty {
+            $(
+                #[name = $label]
+                $variant,
+            )+
+        }
+
+        impl From<$host_ty> for $dsp_ty {
+            #[inline]
+            fn from(mode: $host_ty) -> Self {
+                match mode {
+                    $(
+                        $host_ty::$variant => $dsp_ty::$variant,
+                    )+
+                }
+            }
+        }
+    };
 }
 
-impl From<HostNoiseMode> for NoiseMode {
-    #[inline]
-    fn from(mode: HostNoiseMode) -> Self {
-        match mode {
-            HostNoiseMode::Tape => NoiseMode::Tape,
-            HostNoiseMode::Vinyl => NoiseMode::Vinyl,
-        }
+host_mode_enum! {
+    /// Host-exposed saturation character for `warmth`.
+    pub enum HostWarmthMode => WarmthMode {
+        #[name = "tape"]
+        Tape,
+        #[name = "tube"]
+        Tube,
+        #[name = "crunch"]
+        Crunch,
     }
 }
 
-/// Nine continuous and discrete host parameters for `summertime`.
+host_mode_enum! {
+    /// Host-exposed sampler crunch and filter character for `dust`.
+    pub enum HostDustMode => DustMode {
+        #[name = "mpc"]
+        Mpc,
+        #[name = "vinyl"]
+        Vinyl,
+        #[name = "lofi"]
+        Lofi,
+    }
+}
+
+host_mode_enum! {
+    /// Host-exposed dynamic HF exciter or warm filter character for `air`.
+    pub enum HostAirMode => AirMode {
+        #[name = "fresh"]
+        Fresh,
+        #[name = "silk"]
+        Silk,
+        #[name = "muff"]
+        Muff,
+    }
+}
+
+host_mode_enum! {
+    /// Host-exposed wow and flutter character for `wobble`.
+    pub enum HostWobbleMode => WobbleMode {
+        #[name = "wow"]
+        Wow,
+        #[name = "tape"]
+        Tape,
+        #[name = "warped"]
+        Warped,
+    }
+}
+
+host_mode_enum! {
+    /// Host-exposed procedural noise character for `noise`.
+    pub enum HostNoiseMode => NoiseMode {
+        #[name = "tape"]
+        Tape,
+        #[name = "vinyl"]
+        Vinyl,
+        #[name = "pink"]
+        Pink,
+        #[name = "muff"]
+        Muff,
+    }
+}
+
+host_mode_enum! {
+    /// Host-exposed spatial reverb and delay character for `bloom`.
+    pub enum HostBloomMode => BloomMode {
+        #[name = "room"]
+        Room,
+        #[name = "hall"]
+        Hall,
+        #[name = "smile"]
+        Smile,
+        #[name = "shimmer"]
+        Shimmer,
+    }
+}
+
+/// Twenty continuous, discrete, and bypass host parameters for `summertime`.
 #[derive(Params)]
 pub struct SummertimeHostParams {
     #[id = "warmth"]
     pub warmth: FloatParam,
-    #[id = "wobble"]
-    pub wobble: FloatParam,
+    #[id = "warmth_mode"]
+    pub warmth_mode: EnumParam<HostWarmthMode>,
+    #[id = "warmth_mix"]
+    pub warmth_mix: FloatParam,
     #[id = "dust"]
     pub dust: FloatParam,
+    #[id = "dust_mode"]
+    pub dust_mode: EnumParam<HostDustMode>,
+    #[id = "dust_mix"]
+    pub dust_mix: FloatParam,
     #[id = "air"]
     pub air: FloatParam,
+    #[id = "air_mode"]
+    pub air_mode: EnumParam<HostAirMode>,
+    #[id = "air_mix"]
+    pub air_mix: FloatParam,
+    #[id = "wobble"]
+    pub wobble: FloatParam,
+    #[id = "wobble_mode"]
+    pub wobble_mode: EnumParam<HostWobbleMode>,
+    #[id = "wobble_mix"]
+    pub wobble_mix: FloatParam,
     #[id = "noise"]
     pub noise: FloatParam,
     #[id = "noise_mode"]
     pub noise_mode: EnumParam<HostNoiseMode>,
-    #[id = "mix"]
-    pub mix: FloatParam,
+    #[id = "noise_mix"]
+    pub noise_mix: FloatParam,
+    #[id = "bloom"]
+    pub bloom: FloatParam,
+    #[id = "bloom_mode"]
+    pub bloom_mode: EnumParam<HostBloomMode>,
+    #[id = "bloom_mix"]
+    pub bloom_mix: FloatParam,
     #[id = "out_gain"]
     pub out_gain: FloatParam,
     #[id = "bypass"]
@@ -48,15 +161,28 @@ pub struct SummertimeHostParams {
 impl Default for SummertimeHostParams {
     fn default() -> Self {
         Self {
-            warmth: percent_param("Warmth", 0.0),
-            wobble: percent_param("Wobble", 0.0),
-            dust: percent_param("Dust", 0.0),
-            air: bipolar_percent_param("Air", 0.0),
-            noise: percent_param("Noise", 0.0),
-            noise_mode: EnumParam::new("Tape / Vinyl", HostNoiseMode::Tape),
-            mix: percent_param("Mix", 1.0),
-            out_gain: db_param("Out", 0.0, -18.0, 12.0),
-            bypass: BoolParam::new("Bypass", false).make_bypass(),
+            warmth: percent_param("warmth", 0.0),
+            warmth_mode: EnumParam::new("warmth mode", HostWarmthMode::Tape),
+            warmth_mix: percent_param("warmth mix", 1.0),
+            dust: percent_param("dust", 0.0),
+            dust_mode: EnumParam::new("dust mode", HostDustMode::Mpc),
+            dust_mix: percent_param("dust mix", 1.0),
+            air: percent_param("air", 0.0),
+            air_mode: EnumParam::new("air mode", HostAirMode::Fresh),
+            air_mix: percent_param("air mix", 1.0),
+            wobble: percent_param("wobble", 0.0),
+            wobble_mode: EnumParam::new("wobble mode", HostWobbleMode::Tape),
+            wobble_mix: percent_param("wobble mix", 1.0),
+            noise: percent_param("noise", 0.0),
+            noise_mode: EnumParam::new("noise mode", HostNoiseMode::Tape),
+            noise_mix: percent_param("noise mix", 1.0),
+            bloom: percent_param("bloom", 0.0),
+            bloom_mode: EnumParam::new("bloom mode", HostBloomMode::Room),
+            bloom_mix: percent_param("bloom mix", 1.0),
+            out_gain: db_param("out", 0.0, -18.0, 12.0),
+            bypass: BoolParam::new("bypass", false)
+                .make_bypass()
+                .hide_in_generic_ui(),
         }
     }
 }
@@ -67,14 +193,25 @@ impl SummertimeHostParams {
     pub fn to_dsp_params(&self) -> SummertimeParams {
         SummertimeParams {
             warmth: self.warmth.value(),
-            wobble: self.wobble.value(),
+            warmth_mode: self.warmth_mode.value().into(),
+            warmth_mix: self.warmth_mix.value(),
             dust: self.dust.value(),
+            dust_mode: self.dust_mode.value().into(),
+            dust_mix: self.dust_mix.value(),
             air: self.air.value(),
+            air_mode: self.air_mode.value().into(),
+            air_mix: self.air_mix.value(),
+            wobble: self.wobble.value(),
+            wobble_mode: self.wobble_mode.value().into(),
+            wobble_mix: self.wobble_mix.value(),
             noise: self.noise.value(),
             noise_mode: self.noise_mode.value().into(),
+            noise_mix: self.noise_mix.value(),
+            bloom: self.bloom.value(),
+            bloom_mode: self.bloom_mode.value().into(),
+            bloom_mix: self.bloom_mix.value(),
             out_gain_db: self.out_gain.value(),
             bypass: self.bypass.value(),
-            ..SummertimeParams::default()
         }
     }
 }
@@ -84,20 +221,6 @@ fn percent_param(name: &str, default: f32) -> FloatParam {
         .with_unit("%")
         .with_value_to_string(v2s_percent_rounded())
         .with_string_to_value(formatters::s2v_f32_percentage())
-}
-
-fn bipolar_percent_param(name: &str, default: f32) -> FloatParam {
-    FloatParam::new(
-        name,
-        default,
-        FloatRange::Linear {
-            min: -1.0,
-            max: 1.0,
-        },
-    )
-    .with_unit("%")
-    .with_value_to_string(v2s_bipolar_percent())
-    .with_string_to_value(formatters::s2v_f32_percentage())
 }
 
 fn db_param(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
@@ -115,19 +238,6 @@ fn v2s_percent_rounded() -> ValueToString {
         let pct = (value * 100.0).round();
         let pct = if pct == 0.0 { 0.0 } else { pct };
         format!("{pct:.0}")
-    })
-}
-
-fn v2s_bipolar_percent() -> ValueToString {
-    Arc::new(|value| {
-        let pct = (value * 100.0).round();
-        if pct == 0.0 {
-            String::from("0")
-        } else if pct > 0.0 {
-            format!("+{pct:.0}")
-        } else {
-            format!("{pct:.0}")
-        }
     })
 }
 
@@ -163,16 +273,28 @@ mod tests {
         let params = SummertimeHostParams::default();
         let map = params.param_map();
         let ids: Vec<&str> = map.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert_eq!(ids.len(), 20);
         assert_eq!(
             ids,
             [
                 "warmth",
-                "wobble",
+                "warmth_mode",
+                "warmth_mix",
                 "dust",
+                "dust_mode",
+                "dust_mix",
                 "air",
+                "air_mode",
+                "air_mix",
+                "wobble",
+                "wobble_mode",
+                "wobble_mix",
                 "noise",
                 "noise_mode",
-                "mix",
+                "noise_mix",
+                "bloom",
+                "bloom_mode",
+                "bloom_mix",
                 "out_gain",
                 "bypass",
             ]
@@ -183,15 +305,24 @@ mod tests {
     fn hint_bar_formatting_and_parsing() {
         let params = SummertimeHostParams::default();
 
-        assert_eq!(params.warmth.to_string(), "0%");
-        assert_eq!(params.warmth.normalized_value_to_string(0.5, true), "50%");
-        assert_eq!(params.warmth.string_to_normalized_value("75%"), Some(0.75));
-
-        assert_eq!(params.air.to_string(), "0%");
-        assert_eq!(params.air.normalized_value_to_string(0.0, true), "-100%");
-        assert_eq!(params.air.normalized_value_to_string(1.0, true), "+100%");
-        assert_eq!(params.air.string_to_normalized_value("+50%"), Some(0.75));
-        assert_eq!(params.air.string_to_normalized_value("-50%"), Some(0.25));
+        for (param, def_str) in [
+            (&params.warmth, "0%"),
+            (&params.warmth_mix, "100%"),
+            (&params.dust, "0%"),
+            (&params.dust_mix, "100%"),
+            (&params.air, "0%"),
+            (&params.air_mix, "100%"),
+            (&params.wobble, "0%"),
+            (&params.wobble_mix, "100%"),
+            (&params.noise, "0%"),
+            (&params.noise_mix, "100%"),
+            (&params.bloom, "0%"),
+            (&params.bloom_mix, "100%"),
+        ] {
+            assert_eq!(param.to_string(), def_str);
+            assert_eq!(param.normalized_value_to_string(0.5, true), "50%");
+            assert_eq!(param.string_to_normalized_value("75%"), Some(0.75));
+        }
 
         assert_eq!(params.out_gain.to_string(), "0.0 dB");
         assert_eq!(
@@ -207,13 +338,180 @@ mod tests {
             Some(0.8)
         );
 
-        assert_eq!(params.noise_mode.to_string(), "Tape");
+        assert_eq!(params.warmth_mode.to_string(), "tape");
+        assert_eq!(
+            params.warmth_mode.normalized_value_to_string(0.5, true),
+            "tube"
+        );
+        assert_eq!(
+            params.warmth_mode.normalized_value_to_string(1.0, true),
+            "crunch"
+        );
+        assert_eq!(
+            params.warmth_mode.string_to_normalized_value("tube"),
+            Some(0.5)
+        );
+
+        assert_eq!(params.dust_mode.to_string(), "mpc");
+        assert_eq!(
+            params.dust_mode.normalized_value_to_string(0.5, true),
+            "vinyl"
+        );
+        assert_eq!(
+            params.dust_mode.normalized_value_to_string(1.0, true),
+            "lofi"
+        );
+        assert_eq!(
+            params.dust_mode.string_to_normalized_value("lofi"),
+            Some(1.0)
+        );
+
+        assert_eq!(params.air_mode.to_string(), "fresh");
+        assert_eq!(
+            params.air_mode.normalized_value_to_string(0.5, true),
+            "silk"
+        );
+        assert_eq!(
+            params.air_mode.normalized_value_to_string(1.0, true),
+            "muff"
+        );
+        assert_eq!(
+            params.air_mode.string_to_normalized_value("silk"),
+            Some(0.5)
+        );
+
+        assert_eq!(params.wobble_mode.to_string(), "tape");
+        assert_eq!(
+            params.wobble_mode.normalized_value_to_string(0.0, true),
+            "wow"
+        );
+        assert_eq!(
+            params.wobble_mode.normalized_value_to_string(1.0, true),
+            "warped"
+        );
+        assert_eq!(
+            params.wobble_mode.string_to_normalized_value("wow"),
+            Some(0.0)
+        );
+
+        assert_eq!(params.noise_mode.to_string(), "tape");
+        assert_eq!(
+            params
+                .noise_mode
+                .normalized_value_to_string(1.0 / 3.0, true),
+            "vinyl"
+        );
+        assert_eq!(
+            params
+                .noise_mode
+                .normalized_value_to_string(2.0 / 3.0, true),
+            "pink"
+        );
         assert_eq!(
             params.noise_mode.normalized_value_to_string(1.0, true),
-            "Vinyl"
+            "muff"
+        );
+        assert_eq!(
+            params.noise_mode.string_to_normalized_value("pink"),
+            Some(2.0 / 3.0)
+        );
+
+        assert_eq!(params.bloom_mode.to_string(), "room");
+        assert_eq!(
+            params
+                .bloom_mode
+                .normalized_value_to_string(1.0 / 3.0, true),
+            "hall"
+        );
+        assert_eq!(
+            params
+                .bloom_mode
+                .normalized_value_to_string(2.0 / 3.0, true),
+            "smile"
+        );
+        assert_eq!(
+            params.bloom_mode.normalized_value_to_string(1.0, true),
+            "shimmer"
+        );
+        assert_eq!(
+            params.bloom_mode.string_to_normalized_value("shimmer"),
+            Some(1.0)
         );
 
         assert_eq!(params.bypass.to_string(), "Off");
         assert_eq!(params.bypass.normalized_value_to_string(1.0, true), "On");
+        assert_eq!(params.bypass.string_to_normalized_value("On"), Some(1.0));
+        let bypass_ptr = params
+            .param_map()
+            .into_iter()
+            .find(|(id, _, _)| id == "bypass")
+            .map(|(_, ptr, _)| ptr)
+            .expect("bypass parameter should exist");
+        // SAFETY: `params` outlives `bypass_ptr` within this test.
+        let bypass_flags = unsafe { bypass_ptr.flags() };
+        assert!(bypass_flags.contains(ParamFlags::BYPASS));
+        assert!(bypass_flags.contains(ParamFlags::HIDE_IN_GENERIC_UI));
+    }
+
+    #[test]
+    fn to_dsp_params_maps_all_fields() {
+        let params = SummertimeHostParams::default();
+        assert_eq!(params.to_dsp_params(), SummertimeParams::default());
+
+        let updates = [
+            ("warmth", 0.8),
+            ("warmth_mode", 1.0),
+            ("warmth_mix", 0.45),
+            ("dust", 0.7),
+            ("dust_mode", 0.5),
+            ("dust_mix", 0.55),
+            ("air", 0.65),
+            ("air_mode", 1.0),
+            ("air_mix", 0.4),
+            ("wobble", 0.6),
+            ("wobble_mode", 0.0),
+            ("wobble_mix", 0.75),
+            ("noise", 0.5),
+            ("noise_mode", 2.0 / 3.0),
+            ("noise_mix", 0.35),
+            ("bloom", 0.7),
+            ("bloom_mode", 1.0),
+            ("bloom_mix", 0.65),
+            ("out_gain", 0.8),
+            ("bypass", 1.0),
+        ];
+
+        for (id, ptr, _) in params.param_map() {
+            let (_, norm) = updates
+                .iter()
+                .find(|(target, _)| *target == id)
+                .expect("every parameter should be covered");
+            // SAFETY: `params` outlives `ptr` within this test.
+            unsafe {
+                ptr._internal_set_normalized_value(*norm);
+            }
+        }
+
+        let mapped = params.to_dsp_params();
+        assert!((mapped.warmth - 0.8).abs() < 1e-6);
+        assert_eq!(mapped.warmth_mode, WarmthMode::Crunch);
+        assert!((mapped.warmth_mix - 0.45).abs() < 1e-6);
+        assert!((mapped.dust - 0.7).abs() < 1e-6);
+        assert_eq!(mapped.dust_mode, DustMode::Vinyl);
+        assert!((mapped.dust_mix - 0.55).abs() < 1e-6);
+        assert!((mapped.air - 0.65).abs() < 1e-6);
+        assert_eq!(mapped.air_mode, AirMode::Muff);
+        assert!((mapped.air_mix - 0.4).abs() < 1e-6);
+        assert!((mapped.wobble - 0.6).abs() < 1e-6);
+        assert_eq!(mapped.wobble_mode, WobbleMode::Wow);
+        assert!((mapped.wobble_mix - 0.75).abs() < 1e-6);
+        assert!((mapped.noise - 0.5).abs() < 1e-6);
+        assert_eq!(mapped.noise_mode, NoiseMode::Pink);
+        assert!((mapped.noise_mix - 0.35).abs() < 1e-6);
+        assert!((mapped.bloom - 0.7).abs() < 1e-6);
+        assert_eq!(mapped.bloom_mode, BloomMode::Shimmer);
+        assert!((mapped.bloom_mix - 0.65).abs() < 1e-6);
+        assert!((mapped.out_gain_db - 6.0).abs() < 1e-4);
+        assert!(mapped.bypass);
     }
 }
