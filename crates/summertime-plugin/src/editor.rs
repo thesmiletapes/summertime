@@ -400,7 +400,7 @@ where
 {
     let mut interacting = false;
     let mut animating = false;
-    let col_id = egui::Id::from(title);
+    let col_id = ui.make_persistent_id(title);
 
     ui.vertical_centered(|ui| {
         let (title_rect, _) =
@@ -545,7 +545,7 @@ fn draw_footer(
 
         out_result = draw_knob(
             ui,
-            egui::Id::from("out_gain"),
+            ui.make_persistent_id("out_gain"),
             out_param,
             setter,
             out_knob,
