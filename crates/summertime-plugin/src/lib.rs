@@ -88,8 +88,8 @@ impl SummertimePlugin {
 
 impl Plugin for SummertimePlugin {
     const NAME: &'static str = "summertime";
-    const VENDOR: &'static str = "summertime";
-    const URL: &'static str = "https://github.com/gotka/summertime";
+    const VENDOR: &'static str = "thesmiletapes";
+    const URL: &'static str = "https://github.com/thesmiletapes/summertime";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -178,8 +178,10 @@ impl Plugin for SummertimePlugin {
 impl ClapPlugin for SummertimePlugin {
     const CLAP_ID: &'static str = "com.summertime.audio.summertime";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Minimalist lo-fi character processor");
-    const CLAP_MANUAL_URL: Option<&'static str> = None;
-    const CLAP_SUPPORT_URL: Option<&'static str> = None;
+    const CLAP_MANUAL_URL: Option<&'static str> =
+        Some("https://github.com/thesmiletapes/summertime#readme");
+    const CLAP_SUPPORT_URL: Option<&'static str> =
+        Some("https://github.com/thesmiletapes/summertime/issues");
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Stereo];
 }
 
