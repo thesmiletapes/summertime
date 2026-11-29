@@ -6,30 +6,33 @@
 
 **Входит:**
 
-- Прогон `clap-validator` (`VAL-01`) и VST3 `validator` (`VAL-02`).
-- Аудит лицензий всех зависимостей в `Cargo.lock` и создание корневого файла `LICENSE` (цель - **MIT**, fallback - **GPLv3** при наличии copyleft-зависимостей).
+- Финализация метаданных плагина (`VENDOR = "thesmiletapes"`, `URL = "https://github.com/thesmiletapes/summertime"`, `CLAP_MANUAL_URL` / `CLAP_SUPPORT_URL` на README и Issues репозитория) до публикации `v0.1.0`.
+- Установка и прогон `clap-validator` (`VAL-01`) и VST3 `validator` (`VAL-02`).
+- Аудит лицензий всех зависимостей в `Cargo.lock` и создание корневого файла `LICENSE` (**MIT**, т.к. все зависимости совместимы с MIT) + `THIRD-PARTY-LICENSES.txt`.
 - Создание `README.md` (описание плагина, 6 модулей и их режимов, пути установки `.vst3`/`.clap` в Windows 11, советы для FL Studio 2026: отключение `DPI aware` при просадке FPS и режим `Bridged` как крайний diagnostic fallback).
 - Финальная чистая проверка release-бандлов в FL Studio 2026 (сохранение/загрузка проекта `.flp` и `.fst` пресетов).
 - Сборка финального `.zip`-архива в локальную папку `dist/` (не коммитится в git).
 
-**Не входит:** инсталлятор Inno Setup, подпись кода (code signing), macOS/Linux сборки.
+**Не входит:** инсталлятор Inno Setup, подпись кода (code signing), macOS/Linux сборки, перерисовка Header плагина под графический логотип (логотип/баннер в `.png` используется только для GitHub и `README.md`).
 
 ## 2. ИНЖЕНЕРНЫЕ ТРЕБОВАНИЯ И РЕШЕНИЯ
 
-1. **Валидация CLAP (VAL-01):** `clap-validator` собирается/устанавливается из официального репозитория `free-audio/clap-validator` (pure Rust через `cargo`) и запускается на release-бандле `.clap`.
+1. **Валидация CLAP (VAL-01):** `clap-validator` устанавливается из `free-audio/clap-validator` (`cargo install --git https://github.com/free-audio/clap-validator` или бинарный релиз) и запускается на release-бандле `.clap`.
 2. **Валидация VST3 (VAL-02):** используется официальный `validator` из Steinberg VST3 SDK; запуск `validator -e <plugin>.vst3` обязателен до сборки `.zip`.
 3. **Юридическая чистота (R-06):**
-   - VST 3.8 SDK с октября 2025 распространяется под **MIT**, поэтому выбор **GPLv3** больше не навязан со стороны Steinberg.
-   - Перед добавлением `LICENSE` проверяется дерево зависимостей в `Cargo.lock` (особенно `nice-plug`, `nice-plug-egui`, `vst3`). Если все зависимости совместимы с MIT (MIT / Apache-2.0 / ISC / BSD / Zlib), фиксируется **MIT** (с сохранением copyright-уведомлений в `THIRD-PARTY-LICENSES.txt` при необходимости); если присутствует GPLv3-only крейт - фиксируется **GPLv3**.
-4. **Чистая проверка состояния:** плагин обязан корректно сохранять и восстанавливать все 20 параметров (включая все `*_mode`, `*_mix`, `out` и хостовый `bypass`) при сохранении и повторном открытии проекта FL Studio.
+   - VST 3.8 SDK с октября 2025 распространяется под **MIT**, а предварительный аудит `Cargo.lock` подтвердил отсутствие copyleft-only зависимостей (`nice-plug` - `ISC`, `vst3` - `MIT OR Apache-2.0`, `clap-sys` - `MIT/Apache-2.0`, `egui` - `MIT OR Apache-2.0`, `r-efi` и `self_cell` с permissive OR-лицензиями, шрифты под `SIL OFL 1.1`).
+   - В Слайсе 5 выполняется финальная проверка актуального `Cargo.lock`, фиксируется корневой `LICENSE` (**MIT**) и обновляется `THIRD-PARTY-LICENSES.txt` (включая уведомления `OFL-FONTS.txt`).
+4. **Метаданные и совместимость проектов:** перед первым публичным тегом `v0.1.0` фиксируются `VENDOR`, `URL`, `CLAP_MANUAL_URL`, `CLAP_SUPPORT_URL` в `crates/summertime-plugin/src/lib.rs`, при этом `VST3_CLASS_ID` и `CLAP_ID` не меняются после релиза ради обратной совместимости `.flp`/`.fst`.
+5. **Чистая проверка состояния:** плагин обязан корректно сохранять и восстанавливать все 20 параметров (включая все `*_mode`, `*_mix`, `out` и хостовый `bypass`) при сохранении и повторном открытии проекта FL Studio.
 
 ## 3. ЗАДАЧИ РЕАЛИЗАЦИИ
 
-1. Установить/собрать `clap-validator` и VST3 `validator`, прогнать `VAL-01` и `VAL-02` и исправить любые обнаруженные нарушения протоколов.
-2. Провести аудит лицензий `Cargo.lock` и добавить `LICENSE`.
-3. Написать `README.md` (лаконично, с инструкцией установки на Windows 11 и разделом устранения неполадок FL Studio).
-4. Выполнить чистую установку release `.vst3` и `.clap`, проверить сохранение/загрузку `.flp` и `.fst` в FL Studio 2026.
-5. Собрать финальный `.zip` в `dist/` с бандлами, `README.md` и `LICENSE`.
+1. Обновить метаданные плагина в `crates/summertime-plugin/src/lib.rs` (`VENDOR`, `URL`, `CLAP_MANUAL_URL`, `CLAP_SUPPORT_URL`).
+2. Установить/собрать `clap-validator` и VST3 `validator`, прогнать `VAL-01` и `VAL-02` и исправить любые обнаруженные нарушения протоколов.
+3. Провести финальный аудит лицензий `Cargo.lock`, добавить `LICENSE` (MIT) и `THIRD-PARTY-LICENSES.txt`.
+4. Написать `README.md` (лаконично, с логотипом/баннером, инструкцией установки на Windows 11 и разделом устранения неполадок FL Studio).
+5. Выполнить чистую установку release `.vst3` и `.clap`, проверить сохранение/загрузку `.flp` и `.fst` в FL Studio 2026.
+6. Собрать финальный `.zip` в `dist/` с бандлами, `README.md`, `LICENSE` и `THIRD-PARTY-LICENSES.txt`.
 
 ## 4. ТЕСТ-КЕЙСЫ
 
