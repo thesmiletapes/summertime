@@ -258,10 +258,28 @@ impl Air {
             return false;
         }
 
-        if self.active_mode != Some(mode) {
-            self.reset();
-            self.active_mode = Some(mode);
+        if let Some(prev) = self.active_mode {
+            if prev != mode {
+                self.last_air = -1.0;
+                match (prev, mode) {
+                    (AirMode::Fresh | AirMode::Silk, AirMode::Muff) => {
+                        self.muff_lpf.reset();
+                    }
+                    (AirMode::Muff, AirMode::Fresh | AirMode::Silk) => {
+                        self.mid_air.reset();
+                        self.high_air.reset();
+                        self.post_hpf.reset();
+                        self.tone_eq.reset();
+                        self.hf_comp.reset();
+                    }
+                    (AirMode::Fresh, AirMode::Silk) => {
+                        self.tone_eq.reset();
+                    }
+                    _ => {}
+                }
+            }
         }
+        self.active_mode = Some(mode);
         true
     }
 
@@ -615,6 +633,118 @@ mod tests {
             assert!(extreme[0].is_finite() && extreme[1].is_finite());
             let hot = air.process([10.0, -10.0], 1.0, 1.0, mode);
             assert!(hot[0].is_finite() && hot[1].is_finite());
+        }
+    }
+
+    #[test]
+    fn air_mode_switch_selective_reset_and_continuity() {
+        let sr = 48_000.0;
+        let mut air = Air::new();
+        air.prepare(sr);
+
+        let sample_at = |i: usize| -> [f32; 2] {
+            let t = i as f32 / sr;
+            let s = 0.4 * (TAU * 220.0 * t).sin() + 0.15 * (TAU * 4500.0 * t).sin();
+            [s, -s]
+        };
+
+        // 1. Fresh <-> Silk preserves exciter/compressor states and avoids clicks.
+        let mut idx = 0_usize;
+        let mut prev_out = [0.0_f32; 2];
+        for _ in 0..2400 {
+            prev_out = air.process(sample_at(idx), 0.8, 1.0, AirMode::Fresh);
+            idx += 1;
+        }
+        while sample_at(idx)[0].abs() < 0.35 {
+            prev_out = air.process(sample_at(idx), 0.8, 1.0, AirMode::Fresh);
+            idx += 1;
+        }
+
+        let exciter_before = air.state_values();
+        assert!(exciter_before[20] > 0.01, "expected active hf_comp state");
+
+        let silk_out = air.process(sample_at(idx), 0.8, 1.0, AirMode::Silk);
+        assert!(silk_out[0].is_finite() && silk_out[1].is_finite());
+        assert!(!silk_out[0].is_subnormal() && !silk_out[1].is_subnormal());
+        let jump = (silk_out[0] - prev_out[0])
+            .abs()
+            .max((silk_out[1] - prev_out[1]).abs());
+        assert!(jump < 0.25, "Fresh -> Silk click jump {jump}");
+        let exciter_after = air.state_values();
+        assert!(
+            exciter_after[20] > 0.01,
+            "Fresh -> Silk reset hf_comp unexpectedly: {:?}",
+            &exciter_after[20..22]
+        );
+        // Verify Silk parameters took effect even though `air` stayed 0.8.
+        assert!(
+            (air.cached_wet_gain - SILK_PROFILE.wet_scale * 0.8).abs() < 1e-5,
+            "Silk params not updated on mode switch"
+        );
+
+        idx += 1;
+        for _ in 0..1200 {
+            prev_out = air.process(sample_at(idx), 0.8, 1.0, AirMode::Silk);
+            idx += 1;
+        }
+        while sample_at(idx)[0].abs() < 0.35 {
+            prev_out = air.process(sample_at(idx), 0.8, 1.0, AirMode::Silk);
+            idx += 1;
+        }
+
+        let fresh_out = air.process(sample_at(idx), 0.8, 1.0, AirMode::Fresh);
+        let jump_back = (fresh_out[0] - prev_out[0])
+            .abs()
+            .max((fresh_out[1] - prev_out[1]).abs());
+        assert!(jump_back < 0.25, "Silk -> Fresh click jump {jump_back}");
+        assert!(
+            (air.cached_wet_gain - FRESH_PROFILE.wet_scale * 0.8).abs() < 1e-5,
+            "Fresh params not updated on mode switch"
+        );
+
+        // 2. Exciter <-> Muff resets ONLY the incoming previously-inactive branch.
+        for _ in 0..600 {
+            air.process(sample_at(idx), 0.8, 1.0, AirMode::Muff);
+            idx += 1;
+        }
+        assert!(air.state_values()[16..20].iter().any(|&v| v.abs() > 1e-3));
+
+        // Switch Muff -> Fresh on zero input: exciter starts clean while muff_lpf stays untouched.
+        let muff_snapshot = air.state_values()[16..20].to_vec();
+        let out_mf = air.process([0.0, 0.0], 0.8, 1.0, AirMode::Fresh);
+        assert_eq!(out_mf, [0.0, 0.0]);
+        assert_eq!(&air.state_values()[16..20], muff_snapshot.as_slice());
+
+        for _ in 0..600 {
+            air.process(sample_at(idx), 0.8, 1.0, AirMode::Fresh);
+            idx += 1;
+        }
+        let exciter_snapshot = air.state_values()[0..12].to_vec();
+
+        // Switch Fresh -> Muff on zero input: incoming muff_lpf is reset to zero, exciter untouched.
+        let out_fm = air.process([0.0, 0.0], 0.8, 1.0, AirMode::Muff);
+        assert_eq!(out_fm, [0.0, 0.0]);
+        assert_eq!(&air.state_values()[0..12], exciter_snapshot.as_slice());
+
+        // 3. Block processing across modes stays finite and subnormal-free after decay.
+        let mut block = [[0.0_f32; 2]; 128];
+        for &mode in &[AirMode::Fresh, AirMode::Silk, AirMode::Muff, AirMode::Fresh] {
+            for frame in &mut block {
+                *frame = sample_at(idx);
+                idx += 1;
+            }
+            air.process_block(&mut block, 0.8, 1.0, mode);
+            for frame in &block {
+                assert!(frame[0].is_finite() && frame[1].is_finite());
+                assert!(!frame[0].is_subnormal() && !frame[1].is_subnormal());
+            }
+        }
+
+        for _ in 0..(2.0 * sr) as usize {
+            air.process([0.0, 0.0], 0.8, 1.0, AirMode::Fresh);
+        }
+        for v in air.state_values() {
+            assert!(!v.is_subnormal(), "subnormal state after switch: {v:e}");
         }
     }
 }

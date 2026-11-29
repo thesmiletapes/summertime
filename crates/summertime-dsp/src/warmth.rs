@@ -210,7 +210,6 @@ pub struct Warmth {
     auto_gain: RmsAutoGain,
     dc_r: f32,
     was_active: bool,
-    active_mode: WarmthMode,
     cached_warmth: f32,
     cached_mode: WarmthMode,
     cache_valid: bool,
@@ -234,7 +233,6 @@ impl Warmth {
             auto_gain: RmsAutoGain::new(),
             dc_r: 0.999,
             was_active: false,
-            active_mode: WarmthMode::Tape,
             cached_warmth: -1.0,
             cached_mode: WarmthMode::Tape,
             cache_valid: false,
@@ -374,11 +372,10 @@ impl Warmth {
             }
             return false;
         }
-        if self.was_active && self.active_mode != mode {
-            self.reset();
+        if self.was_active && self.cached_mode == WarmthMode::Tube && mode != WarmthMode::Tube {
+            self.post_lpf.reset();
         }
         self.was_active = true;
-        self.active_mode = mode;
 
         if !self.cache_valid || (w - self.cached_warmth).abs() > 1e-4 || mode != self.cached_mode {
             self.update_cached_params(mode, w);
@@ -758,6 +755,111 @@ mod tests {
             for v in w.state_values() {
                 assert!(!v.is_subnormal(), "{mode:?}: subnormal state {v:e}");
             }
+        }
+    }
+
+    #[test]
+    fn warmth_mode_switch_preserves_state_without_zero_reset_click() {
+        let sr = 48_000.0;
+        let mut w = Warmth::new();
+        w.prepare(sr);
+
+        let sample_at = |i: usize| -> [f32; 2] {
+            let s = 0.55 * (TAU * 220.0 * i as f32 / sr).sin();
+            [s, -s]
+        };
+
+        let mut idx = 0_usize;
+        let mut prev_out = [0.0_f32; 2];
+        for (stage, &mode) in [
+            WarmthMode::Tape,
+            WarmthMode::Tube,
+            WarmthMode::Crunch,
+            WarmthMode::Tape,
+        ]
+        .iter()
+        .enumerate()
+        {
+            if stage > 0 {
+                // Advance until signal is near peak so any zero-reset causes a large drop.
+                while sample_at(idx)[0].abs() < 0.45 {
+                    prev_out = w.process(sample_at(idx), 0.85, 1.0, prev_mode(stage));
+                    idx += 1;
+                }
+                let out = w.process(sample_at(idx), 0.85, 1.0, mode);
+                assert!(out[0].is_finite() && out[1].is_finite());
+                assert!(!out[0].is_subnormal() && !out[1].is_subnormal());
+                let jump = (out[0] - prev_out[0])
+                    .abs()
+                    .max((out[1] - prev_out[1]).abs());
+                let max_jump = if mode == WarmthMode::Crunch {
+                    0.30
+                } else {
+                    0.12
+                };
+                assert!(
+                    jump < max_jump,
+                    "stage {stage} ({mode:?}): click jump {jump} (prev={prev_out:?}, out={out:?})"
+                );
+                assert_eq!(
+                    out[0].signum(),
+                    prev_out[0].signum(),
+                    "stage {stage} ({mode:?}): unexpected polarity flip"
+                );
+                let states = w.state_values();
+                assert!(
+                    states[28] > 0.05 && states[30] > 0.05,
+                    "stage {stage} ({mode:?}): comp/rms state reset unexpectedly: {:?}",
+                    &states[28..33]
+                );
+                prev_out = out;
+                idx += 1;
+            }
+
+            for _ in 0..1200 {
+                prev_out = w.process(sample_at(idx), 0.85, 1.0, mode);
+                assert!(prev_out[0].is_finite() && prev_out[1].is_finite());
+                idx += 1;
+            }
+        }
+
+        // Verify process_block across mode transitions and subsequent silence decay.
+        let mut block = [[0.0_f32; 2]; 128];
+        for &mode in &[WarmthMode::Tube, WarmthMode::Crunch, WarmthMode::Tape] {
+            for frame in &mut block {
+                *frame = sample_at(idx);
+                idx += 1;
+            }
+            w.process_block(&mut block, 0.85, 1.0, mode);
+            let jump = (block[0][0] - prev_out[0])
+                .abs()
+                .max((block[0][1] - prev_out[1]).abs());
+            let max_jump = if mode == WarmthMode::Crunch {
+                0.42
+            } else {
+                0.12
+            };
+            assert!(jump < max_jump, "block switch to {mode:?}: jump {jump}");
+            for frame in &block {
+                assert!(frame[0].is_finite() && frame[1].is_finite());
+                assert!(!frame[0].is_subnormal() && !frame[1].is_subnormal());
+            }
+            prev_out = block[block.len() - 1];
+        }
+
+        for _ in 0..(2.0 * sr) as usize {
+            w.process([0.0, 0.0], 0.85, 1.0, WarmthMode::Tape);
+        }
+        for v in w.state_values() {
+            assert!(!v.is_subnormal(), "subnormal state after switch: {v:e}");
+        }
+    }
+
+    fn prev_mode(stage: usize) -> WarmthMode {
+        match stage {
+            1 => WarmthMode::Tape,
+            2 => WarmthMode::Tube,
+            _ => WarmthMode::Crunch,
         }
     }
 }

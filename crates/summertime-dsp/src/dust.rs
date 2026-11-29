@@ -69,7 +69,6 @@ pub struct Dust {
     comp: SoftKneeCompressor,
     rng: u32,
     was_active: bool,
-    active_mode: DustMode,
     cache_valid: bool,
     cached_dust: f32,
     cached_mode: DustMode,
@@ -92,7 +91,6 @@ impl Dust {
             comp: SoftKneeCompressor::new(),
             rng: 0x9E37_79B9,
             was_active: false,
-            active_mode: DustMode::Mpc,
             cache_valid: false,
             cached_dust: -1.0,
             cached_mode: DustMode::Mpc,
@@ -281,11 +279,12 @@ impl Dust {
             }
             return false;
         }
-        if self.was_active && self.active_mode != mode {
-            self.reset();
+        if self.was_active && self.cached_mode == DustMode::Vinyl && mode != DustMode::Vinyl {
+            self.srr_phase = 1.0;
+            self.held = [0.0, 0.0];
+            self.prev_held = [0.0, 0.0];
         }
         self.was_active = true;
-        self.active_mode = mode;
 
         if !self.cache_valid || (d - self.cached_dust).abs() > 1e-4 || mode != self.cached_mode {
             self.cached = Self::compute_cached(mode, d, self.sample_rate);
@@ -698,6 +697,93 @@ mod tests {
             for v in d.state_values() {
                 assert!(!v.is_subnormal(), "{mode:?}: subnormal state {v:e}");
             }
+        }
+    }
+
+    #[test]
+    fn dust_mode_switch_preserves_state_without_zero_reset_click() {
+        let sr = 48_000.0;
+        let mut d = Dust::new();
+        d.prepare(sr);
+
+        let sample_at = |i: usize| -> [f32; 2] {
+            let s = 0.55 * (TAU * 220.0 * i as f32 / sr).sin();
+            [s, -s]
+        };
+
+        let modes = [
+            DustMode::Mpc,
+            DustMode::Vinyl,
+            DustMode::Lofi,
+            DustMode::Mpc,
+        ];
+        let mut idx = 0_usize;
+        let mut prev_out = [0.0_f32; 2];
+
+        for (stage, &mode) in modes.iter().enumerate() {
+            if stage > 0 {
+                let old_mode = modes[stage - 1];
+                while sample_at(idx)[0].abs() < 0.45 {
+                    prev_out = d.process(sample_at(idx), 0.75, 1.0, old_mode);
+                    idx += 1;
+                }
+                let out = d.process(sample_at(idx), 0.75, 1.0, mode);
+                assert!(out[0].is_finite() && out[1].is_finite());
+                assert!(!out[0].is_subnormal() && !out[1].is_subnormal());
+                let jump = (out[0] - prev_out[0])
+                    .abs()
+                    .max((out[1] - prev_out[1]).abs());
+                let max_jump = if mode == DustMode::Lofi { 0.25 } else { 0.18 };
+                assert!(
+                    jump < max_jump,
+                    "stage {stage} ({mode:?}): click jump {jump} (prev={prev_out:?}, out={out:?})"
+                );
+                assert_eq!(
+                    out[0].signum(),
+                    prev_out[0].signum(),
+                    "stage {stage} ({mode:?}): unexpected polarity flip"
+                );
+                let states = d.state_values();
+                assert!(
+                    states[8] > 0.05,
+                    "stage {stage} ({mode:?}): compressor state reset unexpectedly: {:?}",
+                    &states[8..10]
+                );
+                prev_out = out;
+                idx += 1;
+            }
+
+            for _ in 0..1200 {
+                prev_out = d.process(sample_at(idx), 0.75, 1.0, mode);
+                assert!(prev_out[0].is_finite() && prev_out[1].is_finite());
+                idx += 1;
+            }
+        }
+
+        let mut block = [[0.0_f32; 2]; 128];
+        for &mode in &[DustMode::Vinyl, DustMode::Lofi, DustMode::Mpc] {
+            for frame in &mut block {
+                *frame = sample_at(idx);
+                idx += 1;
+            }
+            d.process_block(&mut block, 0.75, 1.0, mode);
+            let jump = (block[0][0] - prev_out[0])
+                .abs()
+                .max((block[0][1] - prev_out[1]).abs());
+            let max_jump = if mode == DustMode::Lofi { 0.25 } else { 0.18 };
+            assert!(jump < max_jump, "block switch to {mode:?}: jump {jump}");
+            for frame in &block {
+                assert!(frame[0].is_finite() && frame[1].is_finite());
+                assert!(!frame[0].is_subnormal() && !frame[1].is_subnormal());
+            }
+            prev_out = block[block.len() - 1];
+        }
+
+        for _ in 0..(2.0 * sr) as usize {
+            d.process([0.0, 0.0], 0.75, 1.0, DustMode::Mpc);
+        }
+        for v in d.state_values() {
+            assert!(!v.is_subnormal(), "subnormal state after switch: {v:e}");
         }
     }
 }
