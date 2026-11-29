@@ -1,11 +1,19 @@
 <!-- markdownlint-disable MD041 -->
 <div align="center">
 
-<img src="docs/public/logo.png" alt="summertime" width="520" />
+<img src="docs/public/banner.png" alt="summertime" width="760" />
 
 # SUMMERTIME
 
 Минималистичный lo-fi и цвето-обрабатывающий аудиоплагин для **Windows 11 (x64)** в форматах **VST3** и **CLAP**.
+
+<a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-C97B53?style=flat-square&labelColor=4A4642" alt="Rust" /></a>
+<img src="https://img.shields.io/badge/format-VST3-B8864D?style=flat-square&labelColor=4A4642" alt="VST3" />
+<img src="https://img.shields.io/badge/format-CLAP-B8864D?style=flat-square&labelColor=4A4642" alt="CLAP" />
+<img src="https://img.shields.io/badge/framework-nice--plug-8C7A6B?style=flat-square&labelColor=4A4642" alt="nice-plug" />
+<img src="https://img.shields.io/badge/GUI-egui-8C7A6B?style=flat-square&labelColor=4A4642" alt="egui" />
+<img src="https://img.shields.io/badge/OS-Windows%2011%20x64-6E6A64?style=flat-square&labelColor=4A4642" alt="Windows 11 x64" />
+<a href="https://github.com/thesmiletapes/summertime/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B9E87?style=flat-square&labelColor=4A4642" alt="MIT License" /></a>
 
 </div>
 
@@ -17,13 +25,11 @@
 
 Обработка ведется в стерео (`2 -> 2`) по фиксированному студийному пайплайну:
 
-```text
-input (L, R) ──┬──▶ [dry delay (PDC)] ────────────────────────────────────────────────────────┐
-               │                                                                              ▼
-               └──▶ [warmth] ─▶ [dust] ─▶ [air] ─▶ [wobble] ─▶ [+ noise] ─▶ [bloom] ─▶ [bypass / out]
-                       ▲                                           ▲
-                       └──── (sidechain envelope follower) ────────┘
-```
+<div align="center">
+
+<img src="docs/public/pipeline.png" alt="Схема аудиотракта summertime" width="720" />
+
+</div>
 
 - Каждый из 6 модулей имеет макро-ручку (`0% .. 100%`), переключатель характера `mode` и индивидуальный регулятор `mix` (`0% .. 100%`).
 - При нулевой интенсивности (`<= 0.1%`) или `mix = 0%` модуль автоматически обходит вычисления.
@@ -88,8 +94,13 @@ input (L, R) ──┬──▶ [dry delay (PDC)] ──────────
 - **Ableton Live (Windows):**
   - На HiDPI-мониторах при необходимости включите *Auto-Scale Plugin Window* в контекстном меню плагина.
 
+## АВТОРЫ И УЧАСТНИКИ
+
+- [thesmiletapes](https://github.com/thesmiletapes) - автор и разработка
+<!-- - [bukabtw](https://github.com/bukabtw) - QA и тестирование в Ableton Live -->
+
 ## ЛИЦЕНЗИЯ
 
-Проект распространяется под лицензией **MIT** - подробности в файле [LICENSE](LICENSE).
+Проект распространяется под лицензией [MIT](https://github.com/thesmiletapes/summertime/blob/main/LICENSE).
 
 Сведения о сторонних крейтах Rust и встроенных шрифтах (`Space Grotesk`, `JetBrains Mono` под лицензией SIL OFL 1.1) приведены в [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
