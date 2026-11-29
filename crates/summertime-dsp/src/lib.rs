@@ -11,6 +11,7 @@ pub mod denormal;
 pub mod dust;
 pub mod dynamics;
 pub mod noise;
+pub mod presets;
 pub mod smoother;
 pub mod svf;
 pub mod warmth;
@@ -33,6 +34,7 @@ pub use air::AirMode;
 pub use bloom::BloomMode;
 pub use dust::DustMode;
 pub use noise::NoiseMode;
+pub use presets::{Preset, PresetCategory, PRESETS};
 pub use warmth::WarmthMode;
 pub use wobble::{latency_samples_for_rate, WobbleMode};
 

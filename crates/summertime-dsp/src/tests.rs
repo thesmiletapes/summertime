@@ -774,3 +774,176 @@ fn sl1_tc_06_bloom_four_modes_ducking_and_shimmer() {
         "Smile sidechain ducking failed (unducked={unducked:e}, ducked={ducked:e})"
     );
 }
+
+#[test]
+fn sl4_tc_01_presets_table_consistency() {
+    assert_eq!(PRESETS.len(), 10);
+
+    let mut seen_names = Vec::with_capacity(PRESETS.len());
+    for preset in &PRESETS {
+        assert!(!preset.name.is_empty(), "preset name must not be empty");
+        assert_eq!(
+            preset.name,
+            preset.name.to_ascii_lowercase(),
+            "preset name must be lowercase: {}",
+            preset.name
+        );
+        assert!(
+            !seen_names.contains(&preset.name),
+            "duplicate preset name: {}",
+            preset.name
+        );
+        seen_names.push(preset.name);
+
+        let label = preset.category.label();
+        assert!(!label.is_empty());
+        assert_eq!(label, label.to_ascii_lowercase());
+
+        let p = &preset.params;
+        for (field, val) in [
+            ("warmth", p.warmth),
+            ("warmth_mix", p.warmth_mix),
+            ("dust", p.dust),
+            ("dust_mix", p.dust_mix),
+            ("air", p.air),
+            ("air_mix", p.air_mix),
+            ("wobble", p.wobble),
+            ("wobble_mix", p.wobble_mix),
+            ("noise", p.noise),
+            ("noise_mix", p.noise_mix),
+            ("bloom", p.bloom),
+            ("bloom_mix", p.bloom_mix),
+        ] {
+            assert!(
+                val.is_finite() && (0.0..=1.0).contains(&val),
+                "{}: {field} out of 0..=1 range: {val}",
+                preset.name
+            );
+        }
+
+        assert!(
+            p.out_gain_db.is_finite() && (-18.0..=12.0).contains(&p.out_gain_db),
+            "{}: out_gain_db out of -18..=12 range: {}",
+            preset.name,
+            p.out_gain_db
+        );
+        assert!(!p.bypass, "{}: bypass must be false in table", preset.name);
+
+        let bypassed = preset.apply(true);
+        assert!(bypassed.bypass);
+        let active = preset.apply(false);
+        assert_eq!(active, preset.params);
+    }
+
+    assert_eq!(PRESETS[0].name, "default (clean)");
+    assert_eq!(PRESETS[0].category, PresetCategory::Init);
+    assert_eq!(PRESETS[0].params, SummertimeParams::default());
+
+    let warm_sub = PRESETS
+        .iter()
+        .find(|p| p.name == "warm sub glue")
+        .expect("missing warm sub glue preset");
+    assert_eq!(warm_sub.category, PresetCategory::Bass);
+    assert_eq!(warm_sub.params.wobble, 0.0);
+}
+
+#[test]
+fn sl4_tc_01_presets_process_and_switch_cleanly_at_48k() {
+    let sr = 48_000.0;
+    let block_size = 128;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, block_size);
+
+    // 1. Render every preset individually across active signal + silence tail.
+    for preset in &PRESETS {
+        dsp.reset();
+        dsp.snap_params(&preset.params);
+
+        let active_blocks = 24;
+        let tail_blocks = 120;
+        let mut l = vec![0.0_f32; block_size];
+        let mut r = vec![0.0_f32; block_size];
+
+        for blk in 0..(active_blocks + tail_blocks) {
+            if blk < active_blocks {
+                for i in 0..block_size {
+                    let t = (blk * block_size + i) as f32 / sr;
+                    let sig = 0.35 * (TAU * 220.0 * t).sin() + 0.15 * (TAU * 1320.0 * t).sin();
+                    l[i] = sig;
+                    r[i] = sig * 0.9;
+                }
+            } else {
+                l.fill(0.0);
+                r.fill(0.0);
+            }
+
+            let telemetry = dsp.process(&mut l, &mut r, &preset.params);
+            assert!(
+                telemetry.out_peak.is_finite() && telemetry.noise_activity.is_finite(),
+                "{}: non-finite telemetry",
+                preset.name
+            );
+            for (&sl, &sr_sample) in l.iter().zip(r.iter()) {
+                assert!(
+                    sl.is_finite() && sr_sample.is_finite(),
+                    "{}: non-finite output sample",
+                    preset.name
+                );
+                assert!(
+                    !sl.is_subnormal() && !sr_sample.is_subnormal(),
+                    "{}: subnormal output sample",
+                    preset.name
+                );
+                assert!(
+                    sl.abs() <= 1.16 && sr_sample.abs() <= 1.16,
+                    "{}: output exceeded soft limiter ceiling: {sl}, {sr_sample}",
+                    preset.name
+                );
+            }
+        }
+
+        assert_all_states_non_subnormal(&dsp, preset.name);
+    }
+
+    // 2. Sequential preset switching under continuous audio load without reset().
+    dsp.reset();
+    dsp.snap_params(&PRESETS[0].params);
+
+    let mut l = vec![0.0_f32; block_size];
+    let mut r = vec![0.0_f32; block_size];
+    let switch_order = [0, 5, 1, 9, 3, 7, 4, 6, 2, 8, 0];
+
+    for (step, &preset_idx) in switch_order.iter().enumerate() {
+        let params = &PRESETS[preset_idx].params;
+        for blk in 0..16 {
+            let base = (step * 16 + blk) * block_size;
+            for i in 0..block_size {
+                let t = (base + i) as f32 / sr;
+                let sig = 0.32 * (TAU * 330.0 * t).sin() + 0.12 * (TAU * 880.0 * t).sin();
+                l[i] = sig;
+                r[i] = -sig * 0.85;
+            }
+            let telemetry = dsp.process(&mut l, &mut r, params);
+            assert!(telemetry.out_peak.is_finite());
+            for (&sl, &sr_sample) in l.iter().zip(r.iter()) {
+                assert!(
+                    sl.is_finite() && sr_sample.is_finite(),
+                    "switch step {step} ({}) produced non-finite output",
+                    PRESETS[preset_idx].name
+                );
+                assert!(
+                    !sl.is_subnormal() && !sr_sample.is_subnormal(),
+                    "switch step {step} ({}) produced subnormal output",
+                    PRESETS[preset_idx].name
+                );
+                assert!(
+                    sl.abs() <= 1.16 && sr_sample.abs() <= 1.16,
+                    "switch step {step} ({}) exceeded limiter ceiling: {sl}, {sr_sample}",
+                    PRESETS[preset_idx].name
+                );
+            }
+        }
+    }
+
+    assert_all_states_non_subnormal(&dsp, "sequential_preset_switch");
+}
