@@ -214,8 +214,8 @@ input (L, R) ──┬──▶ [dry delay compensation (для bypass)] ──�
 
 | Слайс | Спецификация | Главный результат и Gate |
 | --- | --- | --- |
-| **Слайс 1 (E0)** | [SLICE-01-ENV-AND-DSP-CORE.md](docs/SLICES/SLICE-01-ENV-AND-DSP-CORE.md) | Среда Rust, линтеры, 6-модульное ядро `summertime-dsp`, WAV CLI, тесты `DSP-01`/`DSP-02`/PDC |
-| **Слайс 2 (E1)** | [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](docs/SLICES/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) | Каркас `nice-plug`, 20 параметров, VST3+CLAP, gate в FL Studio 2026 (`FL-01`, `FL-02`, `FL-04`) |
-| **Слайс 3 (E2)** | [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](docs/SLICES/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) | Кастомный UI `680x360`, 6 колонок (`macro` + `mode` + `mix`), умный repaint, HiDPI (`GUI-01..03`) |
-| **Слайс 4 (E3)** | [SLICE-04-PRESETS-AND-PROFILING.md](docs/SLICES/SLICE-04-PRESETS-AND-PROFILING.md) | 10 пресетов, атомарный Undo (`FL-03`, `FL-05`), CPU `< 3%`, RAM `< 20 МБ` |
-| **Слайс 5 (E4)** | [SLICE-05-VALIDATION-AND-RELEASE.md](docs/SLICES/SLICE-05-VALIDATION-AND-RELEASE.md) | `VAL-01`/`VAL-02`, аудит лицензий, `README.md`, чистый прогон FL Studio, `.zip`-релиз |
+| **Слайс 1 (E0)** | [SLICE-01-ENV-AND-DSP-CORE.md](SLICES/SLICE-01-ENV-AND-DSP-CORE.md) | Среда Rust, линтеры, 6-модульное ядро `summertime-dsp`, WAV CLI, тесты `DSP-01`/`DSP-02`/PDC |
+| **Слайс 2 (E1)** | [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](SLICES/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) | Каркас `nice-plug`, 20 параметров, VST3+CLAP, gate в FL Studio 2026 (`FL-01`, `FL-02`, `FL-04`) |
+| **Слайс 3 (E2)** | [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](SLICES/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) | Кастомный UI `680x360`, 6 колонок (`macro` + `mode` + `mix`), умный repaint, HiDPI (`GUI-01..03`) |
+| **Слайс 4 (E3)** | [SLICE-04-PRESETS-AND-PROFILING.md](SLICES/SLICE-04-PRESETS-AND-PROFILING.md) | 10 пресетов, атомарный Undo (`FL-03`, `FL-05`), CPU `< 3%`, RAM `< 20 МБ` |
+| **Слайс 5 (E4)** | [SLICE-05-VALIDATION-AND-RELEASE.md](SLICES/SLICE-05-VALIDATION-AND-RELEASE.md) | `VAL-01`/`VAL-02`, аудит лицензий, `README.md`, чистый прогон FL Studio, `.zip`-релиз |

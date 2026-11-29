@@ -27,7 +27,7 @@
 
 Разработка идет строго последовательно по 5 слайсам:
 
-1. [MAIN-SPEC.md](MAIN-SPEC.md) - финальное ТЗ, параметры, DSP-тракт, UX/UI и свод рисков.
+1. [MAIN-SPEC.md](docs/MAIN-SPEC.md) - финальное ТЗ, параметры, DSP-тракт, UX/UI и свод рисков.
 2. [SLICE-01-ENV-AND-DSP-CORE.md](docs/SLICES/SLICE-01-ENV-AND-DSP-CORE.md) - среда Rust, линтеры, `summertime-dsp`, CLI для `.wav`, unit-тесты DSP.
 3. [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](docs/SLICES/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) - каркас `nice-plug`, 20 параметров, сборка VST3/CLAP, интеграционный gate в FL Studio 2026.
 4. [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](docs/SLICES/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) - кастомный UI `680x360`, 6 модулей (`macro` + `mode` + `mix`), `out`, пружина 60 fps, умный repaint, HiDPI.
