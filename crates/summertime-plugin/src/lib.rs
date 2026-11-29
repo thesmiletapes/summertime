@@ -12,16 +12,21 @@ use nice_plug_egui::{
     create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, GlConfig, GraphicsConfig,
     RepaintNotifier,
 };
-use summertime_dsp::SummertimeDsp;
+use summertime_dsp::{SummertimeDsp, SummertimeParams};
 
 use crate::editor::{SummertimeEditor, WINDOW_SIZE};
 use crate::params::SummertimeHostParams;
 use crate::telemetry::UiTelemetry;
 
+const MODULE_ACTIVE_THRESHOLD: f32 = 0.001;
+const BLOOM_TAIL_SECONDS: f32 = 2.8;
+const WOBBLE_MOD_HEADROOM_SECONDS: f32 = 0.006;
+
 /// VST3 and CLAP plugin wrapper for `summertime`.
 pub struct SummertimePlugin {
     params: Arc<SummertimeHostParams>,
     dsp: SummertimeDsp,
+    sample_rate: f32,
     telemetry: Arc<UiTelemetry>,
     editor_state: Arc<EguiEditorState>,
     repaint_notifier: RepaintNotifier,
@@ -32,9 +37,51 @@ impl Default for SummertimePlugin {
         Self {
             params: Arc::new(SummertimeHostParams::default()),
             dsp: SummertimeDsp::new(),
+            sample_rate: 48_000.0,
             telemetry: Arc::new(UiTelemetry::new()),
             editor_state: EguiEditorState::from_size(WINDOW_SIZE, 1.0),
             repaint_notifier: RepaintNotifier::new(),
+        }
+    }
+}
+
+impl SummertimePlugin {
+    fn process_status(
+        dsp_params: &SummertimeParams,
+        sample_rate: f32,
+        latency_samples: u32,
+    ) -> ProcessStatus {
+        // When bypassed, no reverb or wobble modulation tail is produced and the
+        // fixed PDC delay is already declared via `set_latency_samples`, so the
+        // host may suspend on silence.
+        if dsp_params.bypass {
+            return ProcessStatus::Normal;
+        }
+
+        let bloom_active = dsp_params.bloom > MODULE_ACTIVE_THRESHOLD
+            && dsp_params.bloom_mix > MODULE_ACTIVE_THRESHOLD;
+        let wobble_active = dsp_params.wobble > MODULE_ACTIVE_THRESHOLD
+            && dsp_params.wobble_mix > MODULE_ACTIVE_THRESHOLD;
+
+        if !bloom_active && !wobble_active {
+            // Fixed wobble PDC latency is already communicated in `activate()`.
+            // With both `bloom` and `wobble` inactive there is no extra reverb or
+            // modulated delay tail beyond PDC, so `Normal` allows host idle sleep.
+            return ProcessStatus::Normal;
+        }
+
+        let sr = sample_rate.max(8_000.0);
+        let wobble_tail = if wobble_active {
+            latency_samples.saturating_add((WOBBLE_MOD_HEADROOM_SECONDS * sr).ceil() as u32)
+        } else {
+            latency_samples
+        };
+
+        if bloom_active {
+            let bloom_tail = (BLOOM_TAIL_SECONDS * sr).ceil() as u32;
+            ProcessStatus::Tail(wobble_tail.saturating_add(bloom_tail))
+        } else {
+            ProcessStatus::Tail(wobble_tail)
         }
     }
 }
@@ -87,10 +134,9 @@ impl Plugin for SummertimePlugin {
         buffer_config: &BufferConfig,
         context: &mut impl ActivateContext<Self>,
     ) -> bool {
-        self.dsp.prepare(
-            buffer_config.sample_rate,
-            buffer_config.max_buffer_size as usize,
-        );
+        self.sample_rate = buffer_config.sample_rate.max(8_000.0);
+        self.dsp
+            .prepare(self.sample_rate, buffer_config.max_buffer_size as usize);
         self.dsp.snap_params(&self.params.to_dsp_params());
         context.set_latency_samples(self.dsp.latency_samples() as u32);
         true
@@ -121,7 +167,11 @@ impl Plugin for SummertimePlugin {
         {
             self.repaint_notifier.request_repaint();
         }
-        ProcessStatus::Normal
+        Self::process_status(
+            &dsp_params,
+            self.sample_rate,
+            self.dsp.latency_samples() as u32,
+        )
     }
 }
 
@@ -203,5 +253,88 @@ mod tests {
         assert!(telemetry.out_peak > 0.0);
         assert!(left.iter().all(|s| s.is_finite()));
         assert!(right.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn process_status_reports_tail_for_bloom_and_wobble_only_when_active() {
+        let sr = 48_000.0;
+        let mut dsp = SummertimeDsp::new();
+        dsp.prepare(sr, 256);
+        let latency = dsp.latency_samples() as u32;
+        assert_eq!(latency, 240);
+
+        // Inactive default state returns Normal (PDC already declared in activate).
+        let clean = SummertimeParams::default();
+        assert_eq!(
+            SummertimePlugin::process_status(&clean, sr, latency),
+            ProcessStatus::Normal
+        );
+
+        // Mix <= 0.001 or macro <= 0.001 keeps Normal.
+        let bloom_muted = SummertimeParams {
+            bloom: 0.9,
+            bloom_mix: 0.001,
+            wobble: 0.9,
+            wobble_mix: 0.001,
+            ..SummertimeParams::default()
+        };
+        assert_eq!(
+            SummertimePlugin::process_status(&bloom_muted, sr, latency),
+            ProcessStatus::Normal
+        );
+
+        // Active wobble reports PDC + modulation headroom tail.
+        let wobble_only = SummertimeParams {
+            wobble: 0.5,
+            wobble_mix: 0.5,
+            ..SummertimeParams::default()
+        };
+        assert_eq!(
+            SummertimePlugin::process_status(&wobble_only, sr, latency),
+            ProcessStatus::Tail(240 + 288)
+        );
+
+        // Active bloom without wobble reports fixed PDC + 2.8s bloom decay tail.
+        let bloom_only = SummertimeParams {
+            bloom: 0.4,
+            bloom_mix: 0.5,
+            ..SummertimeParams::default()
+        };
+        assert_eq!(
+            SummertimePlugin::process_status(&bloom_only, sr, latency),
+            ProcessStatus::Tail(240 + 134_400)
+        );
+
+        // Active bloom + wobble includes both wobble modulation headroom and bloom tail.
+        let bloom_and_wobble = SummertimeParams {
+            bloom: 0.8,
+            bloom_mix: 1.0,
+            wobble: 0.6,
+            wobble_mix: 0.8,
+            ..SummertimeParams::default()
+        };
+        assert_eq!(
+            SummertimePlugin::process_status(&bloom_and_wobble, sr, latency),
+            ProcessStatus::Tail(240 + 288 + 134_400)
+        );
+
+        // Bypassed plugin always returns Normal even when bloom/wobble knobs are up.
+        let bypassed = SummertimeParams {
+            bypass: true,
+            ..bloom_and_wobble
+        };
+        assert_eq!(
+            SummertimePlugin::process_status(&bypassed, sr, latency),
+            ProcessStatus::Normal
+        );
+
+        // Tail scales linearly with higher sample rates (e.g., 96 kHz).
+        let mut dsp_96k = SummertimeDsp::new();
+        dsp_96k.prepare(96_000.0, 256);
+        let latency_96k = dsp_96k.latency_samples() as u32;
+        assert_eq!(
+            SummertimePlugin::process_status(&bloom_only, 96_000.0, latency_96k),
+            ProcessStatus::Tail(latency_96k + 268_800)
+        );
     }
 }

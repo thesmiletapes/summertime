@@ -180,9 +180,7 @@ impl Default for SummertimeHostParams {
             bloom_mode: EnumParam::new("bloom mode", HostBloomMode::Room),
             bloom_mix: percent_param("bloom mix", 1.0),
             out_gain: db_param("out", 0.0, -18.0, 12.0),
-            bypass: BoolParam::new("bypass", false)
-                .make_bypass()
-                .hide_in_generic_ui(),
+            bypass: BoolParam::new("bypass", false).make_bypass(),
         }
     }
 }
@@ -450,7 +448,12 @@ mod tests {
         // SAFETY: `params` outlives `bypass_ptr` within this test.
         let bypass_flags = unsafe { bypass_ptr.flags() };
         assert!(bypass_flags.contains(ParamFlags::BYPASS));
-        assert!(bypass_flags.contains(ParamFlags::HIDE_IN_GENERIC_UI));
+        assert!(!bypass_flags.contains(ParamFlags::HIDE_IN_GENERIC_UI));
+        assert!(!bypass_flags.contains(ParamFlags::HIDDEN));
+        assert!(!bypass_flags.contains(ParamFlags::NON_AUTOMATABLE));
+        // SAFETY: `params` outlives `bypass_ptr` within this test.
+        assert_eq!(unsafe { bypass_ptr.step_count() }, Some(1));
+        assert!(!params.bypass.value());
     }
 
     #[test]
