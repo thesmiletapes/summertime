@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>summertime - lo-fi процессор для Windows</title>
+  <meta name="description" content="Шесть последовательных модулей аналоговой сатурации, кранча, ленточного флаттера, шума и пространства в формате VST3 и CLAP для Windows 11.">
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a class="wordmark" href="#top" aria-label="summertime наверх">summertime</a>
+      <nav aria-label="Разделы страницы">
+        <ul class="nav-links">
+          <li><a href="#chain">Тракт</a></li>
+          <li><a href="#presets">Пресеты</a></li>
+          <li><a href="#install">Установка</a></li>
+          <li><a href="https://github.com/thesmiletapes/summertime" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1>Аналоговый характер в одном окне</h1>
+          <p class="hero-lede">Шесть модулей для ударных, клавишных, гитары, баса и мастера на Windows.</p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="https://github.com/thesmiletapes/summertime/releases/download/v0.1.0/summertime-v0.1.0-windows-x64.zip">Скачать для Windows</a>
+            <a class="btn-secondary" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Релиз v0.1.0</a>
+          </div>
+          <p class="hero-meta">Форматы VST3 и CLAP, стерео 64-bit, архив 5.2 МБ, лицензия MIT.</p>
+        </div>
+
+        <div class="rack-shell" id="rack" role="region" aria-label="Интерактивный макет плагина summertime">
+          <div class="rack-header">
+            <span class="rack-brand">summertime</span>
+
+            <div class="preset-control">
+              <button type="button" class="preset-step" id="preset-prev" aria-label="Предыдущий пресет">
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M6.5 2L3.5 5L6.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <button type="button" class="preset-trigger" id="preset-dropdown-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span id="preset-label">default (clean)</span>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M2.5 3.5L5 6.5L7.5 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <button type="button" class="preset-step" id="preset-next" aria-label="Следующий пресет">
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M3.5 2L6.5 5L3.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <div class="preset-menu" id="preset-menu" role="listbox" aria-label="Встроенные пресеты" hidden></div>
+            </div>
+
+            <div class="rack-meter-wrap" aria-hidden="true">
+              <div class="rack-meter-track">
+                <div class="rack-meter-fill" id="rack-meter"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rack-modules">
+            <div class="module-col module-warmth" data-module="warmth">
+              <span class="module-name">warmth</span>
+              <div class="knob-stage">
+                <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
+                <div class="knob-control" role="slider" tabindex="0" aria-label="warmth макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="warmth" data-default="0">
+                  <svg class="knob-svg" viewBox="0 0 64 64" aria-hidden="true">
+                    <path class="knob-track-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <path class="knob-val-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <circle class="knob-cap" cx="32" cy="32" r="20"/>
+                    <line class="knob-needle" x1="32" y1="26" x2="32" y2="16"/>
+                  </svg>
+                  <span class="knob-readout">0%</span>
+                </div>
+              </div>
+              <div class="mode-bar" role="group" aria-label="Режим warmth">
+                <button type="button" class="mode-btn" data-mode="warmth" data-value="tape" aria-label="Режим warmth: tape" title="tape" aria-pressed="true"></button>
+                <button type="button" class="mode-btn" data-mode="warmth" data-value="tube" aria-label="Режим warmth: tube" title="tube" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="warmth" data-value="crunch" aria-label="Режим warmth: crunch" title="crunch" aria-pressed="false"></button>
+              </div>
+              <span class="mode-active" data-mode-label="warmth">tape</span>
+              <div class="mix-row">
+                <span class="mix-label">mix</span>
+                <div class="knob-stage-small">
+                  <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="warmth mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-param="warmth_mix" data-default="1">
+                    <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                      <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
+                      <line class="knob-needle" x1="17" y1="14" x2="17" y2="9"/>
+                    </svg>
+                    <span class="knob-readout">100%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="module-col module-dust" data-module="dust">
+              <span class="module-name">dust</span>
+              <div class="knob-stage">
+                <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
+                <div class="knob-control" role="slider" tabindex="0" aria-label="dust макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="dust" data-default="0">
+                  <svg class="knob-svg" viewBox="0 0 64 64" aria-hidden="true">
+                    <path class="knob-track-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <path class="knob-val-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <circle class="knob-cap" cx="32" cy="32" r="20"/>
+                    <line class="knob-needle" x1="32" y1="26" x2="32" y2="16"/>
+                  </svg>
+                  <span class="knob-readout">0%</span>
+                </div>
+              </div>
+              <div class="mode-bar" role="group" aria-label="Режим dust">
+                <button type="button" class="mode-btn" data-mode="dust" data-value="mpc" aria-label="Режим dust: mpc" title="mpc" aria-pressed="true"></button>
+                <button type="button" class="mode-btn" data-mode="dust" data-value="vinyl" aria-label="Режим dust: vinyl" title="vinyl" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="dust" data-value="lofi" aria-label="Режим dust: lofi" title="lofi" aria-pressed="false"></button>
+              </div>
+              <span class="mode-active" data-mode-label="dust">mpc</span>
+              <div class="mix-row">
+                <span class="mix-label">mix</span>
+                <div class="knob-stage-small">
+                  <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="dust mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-param="dust_mix" data-default="1">
+                    <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                      <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
+                      <line class="knob-needle" x1="17" y1="14" x2="17" y2="9"/>
+                    </svg>
+                    <span class="knob-readout">100%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="module-col module-air" data-module="air">
+              <span class="module-name">air</span>
+              <div class="knob-stage">
+                <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
+                <div class="knob-control" role="slider" tabindex="0" aria-label="air макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="air" data-default="0">
+                  <svg class="knob-svg" viewBox="0 0 64 64" aria-hidden="true">
+                    <path class="knob-track-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <path class="knob-val-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <circle class="knob-cap" cx="32" cy="32" r="20"/>
+                    <line class="knob-needle" x1="32" y1="26" x2="32" y2="16"/>
+                  </svg>
+                  <span class="knob-readout">0%</span>
+                </div>
+              </div>
+              <div class="mode-bar" role="group" aria-label="Режим air">
+                <button type="button" class="mode-btn" data-mode="air" data-value="fresh" aria-label="Режим air: fresh" title="fresh" aria-pressed="true"></button>
+                <button type="button" class="mode-btn" data-mode="air" data-value="silk" aria-label="Режим air: silk" title="silk" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="air" data-value="muff" aria-label="Режим air: muff" title="muff" aria-pressed="false"></button>
+              </div>
+              <span class="mode-active" data-mode-label="air">fresh</span>
+              <div class="mix-row">
+                <span class="mix-label">mix</span>
+                <div class="knob-stage-small">
+                  <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="air mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-param="air_mix" data-default="1">
+                    <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                      <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
+                      <line class="knob-needle" x1="17" y1="14" x2="17" y2="9"/>
+                    </svg>
+                    <span class="knob-readout">100%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="module-col module-wobble" data-module="wobble">
+              <span class="module-name">wobble</span>
+              <div class="knob-stage">
+                <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
+                <div class="knob-control" role="slider" tabindex="0" aria-label="wobble макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="wobble" data-default="0">
+                  <svg class="knob-svg" viewBox="0 0 64 64" aria-hidden="true">
+                    <path class="knob-track-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <path class="knob-val-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <circle class="knob-cap" cx="32" cy="32" r="20"/>
+                    <line class="knob-needle" x1="32" y1="26" x2="32" y2="16"/>
+                  </svg>
+                  <span class="knob-readout">0%</span>
+                </div>
+              </div>
+              <div class="mode-bar" role="group" aria-label="Режим wobble">
+                <button type="button" class="mode-btn" data-mode="wobble" data-value="wow" aria-label="Режим wobble: wow" title="wow" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="wobble" data-value="tape" aria-label="Режим wobble: tape" title="tape" aria-pressed="true"></button>
+                <button type="button" class="mode-btn" data-mode="wobble" data-value="warped" aria-label="Режим wobble: warped" title="warped" aria-pressed="false"></button>
+              </div>
+              <span class="mode-active" data-mode-label="wobble">tape</span>
+              <div class="mix-row">
+                <span class="mix-label">mix</span>
+                <div class="knob-stage-small">
+                  <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="wobble mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-param="wobble_mix" data-default="1">
+                    <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                      <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
+                      <line class="knob-needle" x1="17" y1="14" x2="17" y2="9"/>
+                    </svg>
+                    <span class="knob-readout">100%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="module-col module-noise" data-module="noise">
+              <span class="module-name">noise</span>
+              <div class="knob-stage">
+                <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
+                <div class="knob-control" role="slider" tabindex="0" aria-label="noise макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="noise" data-default="0">
+                  <svg class="knob-svg" viewBox="0 0 64 64" aria-hidden="true">
+                    <path class="knob-track-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <path class="knob-val-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <circle class="knob-cap" cx="32" cy="32" r="20"/>
+                    <line class="knob-needle" x1="32" y1="26" x2="32" y2="16"/>
+                  </svg>
+                  <span class="knob-readout">0%</span>
+                </div>
+              </div>
+              <div class="mode-bar" role="group" aria-label="Режим noise">
+                <button type="button" class="mode-btn" data-mode="noise" data-value="tape" aria-label="Режим noise: tape" title="tape" aria-pressed="true"></button>
+                <button type="button" class="mode-btn" data-mode="noise" data-value="vinyl" aria-label="Режим noise: vinyl" title="vinyl" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="noise" data-value="pink" aria-label="Режим noise: pink" title="pink" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="noise" data-value="muff" aria-label="Режим noise: muff" title="muff" aria-pressed="false"></button>
+              </div>
+              <span class="mode-active" data-mode-label="noise">tape</span>
+              <div class="mix-row">
+                <span class="mix-label">mix</span>
+                <div class="knob-stage-small">
+                  <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="noise mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-param="noise_mix" data-default="1">
+                    <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                      <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
+                      <line class="knob-needle" x1="17" y1="14" x2="17" y2="9"/>
+                    </svg>
+                    <span class="knob-readout">100%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="module-col module-bloom" data-module="bloom">
+              <span class="module-name">bloom</span>
+              <div class="knob-stage">
+                <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
+                <div class="knob-control" role="slider" tabindex="0" aria-label="bloom макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="bloom" data-default="0">
+                  <svg class="knob-svg" viewBox="0 0 64 64" aria-hidden="true">
+                    <path class="knob-track-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <path class="knob-val-arc" d="M 18.5 55.4 A 27 27 0 1 1 45.5 55.4"/>
+                    <circle class="knob-cap" cx="32" cy="32" r="20"/>
+                    <line class="knob-needle" x1="32" y1="26" x2="32" y2="16"/>
+                  </svg>
+                  <span class="knob-readout">0%</span>
+                </div>
+              </div>
+              <div class="mode-bar" role="group" aria-label="Режим bloom">
+                <button type="button" class="mode-btn" data-mode="bloom" data-value="room" aria-label="Режим bloom: room" title="room" aria-pressed="true"></button>
+                <button type="button" class="mode-btn" data-mode="bloom" data-value="hall" aria-label="Режим bloom: hall" title="hall" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="bloom" data-value="smile" aria-label="Режим bloom: smile" title="smile" aria-pressed="false"></button>
+                <button type="button" class="mode-btn" data-mode="bloom" data-value="shimmer" aria-label="Режим bloom: shimmer" title="shimmer" aria-pressed="false"></button>
+              </div>
+              <span class="mode-active" data-mode-label="bloom">room</span>
+              <div class="mix-row">
+                <span class="mix-label">mix</span>
+                <div class="knob-stage-small">
+                  <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="bloom mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" data-param="bloom_mix" data-default="1">
+                    <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                      <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                      <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
+                      <line class="knob-needle" x1="17" y1="14" x2="17" y2="9"/>
+                    </svg>
+                    <span class="knob-readout">100%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rack-footer">
+            <span class="rack-hint">Потяните ручку вверх, крутите колесо или выберите пресет</span>
+            <div class="out-group">
+              <span class="mix-label">out</span>
+              <div class="knob-stage-small">
+                <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="Выходное усиление out" aria-valuemin="-18" aria-valuemax="12" aria-valuenow="0" data-param="out_gain_db" data-default="0.6">
+                  <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                    <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                    <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
+                    <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
+                    <line class="knob-needle" x1="17" y1="14" x2="17" y2="9"/>
+                  </svg>
+                  <span class="knob-readout">0.0 dB</span>
+                </div>
+              </div>
+              <span class="out-value" id="out-readout">0.0 dB</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-tinted" id="chain">
+      <div class="container">
+        <div class="section-head">
+          <h2>Фиксированный аудиотракт без аллокаций</h2>
+          <p>Стереосигнал идет через шесть модулей с авто-байпасом при нулевом значении и общим выходом с мягким лимитером.</p>
+        </div>
+
+        <figure class="media-figure">
+          <img src="./assets/media/pipeline.png" alt="Схема аудиотракта summertime от входа до лимитера" width="1898" height="829">
+          <figcaption>Последовательность обработки в summertime-dsp: защита от денормалов FTZ/DAZ, задержка wobble компенсируется через PDC, хостовый bypass работает с кроссфейдом 25 мс.</figcaption>
+        </figure>
+
+        <div class="spec-table-wrap">
+          <table class="spec-table">
+            <thead>
+              <tr>
+                <th scope="col">Модуль</th>
+                <th scope="col">Обработка</th>
+                <th scope="col">Режимы</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="mod-tag"><span class="mod-swatch swatch-warmth" aria-hidden="true"></span>warmth</span></td>
+                <td>2x оверсэмплинг IIR, насыщение, красящий EQ и авто-гейн</td>
+                <td class="modes-cell">tape, tube, crunch</td>
+              </tr>
+              <tr>
+                <td><span class="mod-tag"><span class="mod-swatch swatch-dust" aria-hidden="true"></span>dust</span></td>
+                <td>Понижение частоты, mu-law квантование и пост-LPF</td>
+                <td class="modes-cell">mpc, vinyl, lofi</td>
+              </tr>
+              <tr>
+                <td><span class="mod-tag"><span class="mod-swatch swatch-air" aria-hidden="true"></span>air</span></td>
+                <td>Динамический ВЧ-эксайтер или теплый резонансный фильтр</td>
+                <td class="modes-cell">fresh, silk, muff</td>
+              </tr>
+              <tr>
+                <td><span class="mod-tag"><span class="mod-swatch swatch-wobble" aria-hidden="true"></span>wobble</span></td>
+                <td>Дробная линия задержки 5 мс без гребенчатого фильтра</td>
+                <td class="modes-cell">wow, tape, warped</td>
+              </tr>
+              <tr>
+                <td><span class="mod-tag"><span class="mod-swatch swatch-noise" aria-hidden="true"></span>noise</span></td>
+                <td>Процедурный стерео-шум, синхронный с огибающей входа</td>
+                <td class="modes-cell">tape, vinyl, pink, muff</td>
+              </tr>
+              <tr>
+                <td><span class="mod-tag"><span class="mod-swatch swatch-bloom" aria-hidden="true"></span>bloom</span></td>
+                <td>Стерео FDN-реверберация, диффузия и октавный шиммер</td>
+                <td class="modes-cell">room, hall, smile, shimmer</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="presets">
+      <div class="container">
+        <div class="section-head">
+          <h2>Десять пресетов для быстрого старта</h2>
+          <p>Готовые состояния сгруппированы по задачам микса и переключаются без щелчков с откатом через Undo.</p>
+        </div>
+
+        <div class="presets-layout">
+          <figure class="media-figure">
+            <img src="./assets/media/demo_presets.gif" alt="Переключение встроенных пресетов в окне плагина summertime 680x360" width="692" height="392" loading="lazy">
+            <figcaption>Окно 680 на 360 в DAW: переключение пресетов и пружинный отклик ручек с частотой 60 кадров в секунду.</figcaption>
+          </figure>
+
+          <dl class="preset-dl">
+            <div class="preset-dl-row">
+              <dt>init</dt>
+              <dd>default (clean)</dd>
+            </div>
+            <div class="preset-dl-row">
+              <dt>drum bus</dt>
+              <dd>dusty break, golden punch</dd>
+            </div>
+            <div class="preset-dl-row">
+              <dt>melodic</dt>
+              <dd>rhodes breeze, sunlit guitar, old cassette, vinyl rhodes</dd>
+            </div>
+            <div class="preset-dl-row">
+              <dt>bass</dt>
+              <dd>warm sub glue</dd>
+            </div>
+            <div class="preset-dl-row">
+              <dt>master</dt>
+              <dd>summer glue, air &amp; shine</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-tinted" id="install">
+      <div class="container">
+        <div class="section-head">
+          <h2>Установка на Windows 11 x64</h2>
+          <p>Плагин поставляется одним архивом без инсталлятора для стерео-дорожек и шин.</p>
+        </div>
+
+        <div class="install-layout">
+          <ol class="install-steps">
+            <li>Скачайте архив <span class="path-code">summertime-v0.1.0-windows-x64.zip</span> и распакуйте оба файла плагина.</li>
+            <li>Скопируйте <span class="path-code">summertime.vst3</span> в <span class="path-code">C:\Program Files\Common Files\VST3</span> и <span class="path-code">summertime.clap</span> в <span class="path-code">C:\Program Files\Common Files\CLAP</span>.</li>
+            <li>Запустите повторное сканирование в FL Studio 2026 или Ableton Live. Для FL Studio при просадке FPS отключите <span class="path-code">DPI aware</span> в Wrapper Settings.</li>
+          </ol>
+
+          <div class="install-box">
+            <a class="btn-primary" href="https://github.com/thesmiletapes/summertime/releases/download/v0.1.0/summertime-v0.1.0-windows-x64.zip">Скачать summertime v0.1.0</a>
+            <p>Внутри архива собраны бандлы VST3 и CLAP для Windows 11 x64 (5.2 МБ, открытый код на Rust под лицензией MIT).</p>
+            <a class="btn-secondary" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Открыть заметки к релизу</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span class="wordmark">summertime</span>
+      <div class="footer-links">
+        <span>Автор thesmiletapes</span>
+        <a href="https://github.com/thesmiletapes/summertime/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Лицензия MIT</a>
+        <a href="https://github.com/thesmiletapes/summertime/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Релиз v0.1.0</a>
+        <a href="https://github.com/thesmiletapes/summertime" target="_blank" rel="noopener noreferrer">Исходный код</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
