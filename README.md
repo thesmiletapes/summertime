@@ -5,7 +5,7 @@
 
 # SUMMERTIME
 
-Минималистичный lo-fi и цвето-обрабатывающий аудиоплагин для **Windows 11 (x64)** в форматах **VST3** и **CLAP**, а также интерактивная 4-дорожечная мини-DAW в браузере на базе **WASM + AudioWorklet**.
+Минималистичный lo-fi и цвето-обрабатывающий аудиоплагин для **Windows 11 (x64)**, **macOS (Universal)** и **Linux (x64)** в форматах **VST3** и **CLAP**, а также интерактивная 4-дорожечная мини-DAW в браузере на базе **WASM + AudioWorklet**.
 
 <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-C97B53?style=flat-square&labelColor=4A4642" alt="Rust" /></a>
 <img src="https://img.shields.io/badge/format-VST3-B8864D?style=flat-square&labelColor=4A4642" alt="VST3" />
@@ -13,7 +13,7 @@
 <img src="https://img.shields.io/badge/web-WASM%20AudioWorklet-B8864D?style=flat-square&labelColor=4A4642" alt="WASM AudioWorklet" />
 <img src="https://img.shields.io/badge/framework-nice--plug-8C7A6B?style=flat-square&labelColor=4A4642" alt="nice-plug" />
 <img src="https://img.shields.io/badge/GUI-egui-8C7A6B?style=flat-square&labelColor=4A4642" alt="egui" />
-<img src="https://img.shields.io/badge/OS-Windows%2011%20x64-6E6A64?style=flat-square&labelColor=4A4642" alt="Windows 11 x64" />
+<img src="https://img.shields.io/badge/OS-Windows%2011%20%7C%20macOS%20%7C%20Linux-6E6A64?style=flat-square&labelColor=4A4642" alt="Windows 11 | macOS | Linux" />
 <a href="https://github.com/thesmiletapes/summertime/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B9E87?style=flat-square&labelColor=4A4642" alt="MIT License" /></a>
 
 </div>
@@ -102,6 +102,30 @@
 2. Скопируйте файл `summertime.clap` в системную папку CLAP:
    `C:\Program Files\Common Files\CLAP`
 3. Выполните повторное сканирование плагинов в вашей DAW.
+
+## УСТАНОВКА (MACOS UNIVERSAL)
+
+Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`codesign -s -`), поэтому после копирования необходимо снять атрибут карантина:
+
+1. Скопируйте `summertime.vst3` в `~/Library/Audio/Plug-Ins/VST3/` и `summertime.clap` в `~/Library/Audio/Plug-Ins/CLAP/`.
+2. Снимите карантин macOS в терминале:
+
+```bash
+xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3
+xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap
+```
+
+1. Выполните повторное сканирование плагинов в вашей DAW.
+
+## УСТАНОВКА (LINUX X64)
+
+Поддерживается ручная установка в пользовательские (`~/.vst3/`, `~/.clap/`) или системные (`/usr/lib/vst3/`, `/usr/lib/clap/`) каталоги, а также пакеты из `packaging/linux/`:
+
+- **Arch Linux / CachyOS:** сборка и установка через `packaging/linux/PKGBUILD` (`makepkg -si`).
+- **Ubuntu / Debian:** сборка `.deb` через `packaging/linux/build-deb.sh` и установка в `/usr/lib/vst3/` и `/usr/lib/clap/`.
+- **Универсальный архив:** сборка `.tar.zst` / `.tar.gz` через `packaging/linux/build-tar.sh` для распаковки в `~/.vst3/` и `~/.clap/`.
+
+После установки выполните повторное сканирование плагинов в вашей DAW.
 
 ## СОВЕТЫ ПО DAW И УСТРАНЕНИЕ НЕПОЛАДОК
 
