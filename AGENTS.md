@@ -31,7 +31,7 @@
 
 - [MAIN-SPEC.md](docs/MAIN-SPEC.md) - базовое ТЗ `v0.1.0`, параметры, DSP-тракт, UX/UI и свод рисков.
 - [README.md](README.md) - актуальная пользовательская документация и инструкция по установке.
-- [CHANGELOG.md](CHANGELOG.md) - история изменений по версиям (`v0.1.0`, `v0.1.1`, `v0.2.0` и далее).
+- [CHANGELOG.md](docs/CHANGELOG.md) - история изменений по версиям (`v0.1.0`, `v0.1.1`, `v0.2.0` и далее).
 - [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) - полный реестр лицензий шрифтов и всех крейтов из `Cargo.lock`.
 - `docs/ROADMAP.md` и `docs/slices/` - локальные планы релизов `v0.2.0` - `v0.4.0` (в `.gitignore`).
 
