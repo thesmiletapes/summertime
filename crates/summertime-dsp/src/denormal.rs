@@ -60,12 +60,70 @@ impl Drop for FtzDazGuard {
     }
 }
 
-/// Fallback no-op FTZ/DAZ guard for non-x86_64 targets.
-#[cfg(not(target_arch = "x86_64"))]
+/// RAII guard enabling AArch64 Flush-to-Zero (FZ) in FPCR.
+///
+/// Restores the original FPCR register value on drop.
+#[cfg(target_arch = "aarch64")]
+pub struct FtzDazGuard {
+    saved_fpcr: u64,
+}
+
+#[cfg(target_arch = "aarch64")]
+impl FtzDazGuard {
+    const FZ_BIT: u64 = 1 << 24;
+
+    /// Enables the FZ flag in FPCR for the lifetime of this guard.
+    #[inline]
+    pub fn new() -> Self {
+        let saved_fpcr: u64;
+        // SAFETY: Reading and setting the FZ flag (bit 24) in FPCR on aarch64
+        // affects only floating-point denormal behavior on the current thread
+        // and is restored on Drop.
+        unsafe {
+            core::arch::asm!(
+                "mrs {0}, fpcr",
+                out(reg) saved_fpcr,
+                options(nostack, preserves_flags),
+            );
+            let new_fpcr = saved_fpcr | Self::FZ_BIT;
+            core::arch::asm!(
+                "msr fpcr, {0}",
+                in(reg) new_fpcr,
+                options(nostack, preserves_flags),
+            );
+        }
+        Self { saved_fpcr }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+impl Default for FtzDazGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+impl Drop for FtzDazGuard {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: Restores the exact FPCR value saved in `FtzDazGuard::new`.
+        unsafe {
+            core::arch::asm!(
+                "msr fpcr, {0}",
+                in(reg) self.saved_fpcr,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+}
+
+/// Fallback no-op FTZ/DAZ guard for targets without hardware FTZ.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[derive(Default)]
 pub struct FtzDazGuard;
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 impl FtzDazGuard {
     /// Creates a no-op denormal guard.
     #[inline]
@@ -196,4 +254,78 @@ pub fn soft_limit(x: f32) -> f32 {
     const KNEE_HEADROOM: f32 = 0.15;
     let excess = (abs_x - 1.0) / KNEE_HEADROOM;
     x.signum() * (1.0 + KNEE_HEADROOM * fast_tanh(excess))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn aarch64_ftz_guard_sets_and_restores_fpcr() {
+        let before: u64;
+        // SAFETY: Reading FPCR on aarch64 has no side effects.
+        unsafe {
+            core::arch::asm!(
+                "mrs {0}, fpcr",
+                out(reg) before,
+                options(nostack, preserves_flags),
+            );
+        }
+
+        let guard = FtzDazGuard::new();
+        let during: u64;
+        // SAFETY: Reading FPCR on aarch64 has no side effects.
+        unsafe {
+            core::arch::asm!(
+                "mrs {0}, fpcr",
+                out(reg) during,
+                options(nostack, preserves_flags),
+            );
+        }
+        assert_ne!(during & FtzDazGuard::FZ_BIT, 0);
+
+        drop(guard);
+        let after: u64;
+        // SAFETY: Reading FPCR on aarch64 has no side effects.
+        unsafe {
+            core::arch::asm!(
+                "mrs {0}, fpcr",
+                out(reg) after,
+                options(nostack, preserves_flags),
+            );
+        }
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn ftz_daz_guard_creates_and_drops_cleanly() {
+        let _guard = FtzDazGuard::new();
+        let _default_guard = FtzDazGuard::default();
+    }
+
+    #[test]
+    fn flush_subnormal_zeros_iir_fdn_tail_and_non_finite() {
+        let mut state = 1.0_f32;
+        let decay = 0.99_f32;
+        let mut reached_zero = false;
+        for _ in 0..10_000 {
+            state = flush_subnormal(state * decay);
+            if state == 0.0 {
+                reached_zero = true;
+                break;
+            }
+            assert!(!state.is_subnormal());
+            assert!(state.abs() >= SUBNORMAL_THRESHOLD);
+        }
+        assert!(reached_zero);
+
+        let tiny_subnormal = f32::from_bits(1);
+        assert!(tiny_subnormal.is_subnormal());
+        assert_eq!(flush_subnormal(tiny_subnormal), 0.0);
+        assert_eq!(flush_subnormal(-1e-21_f32), 0.0);
+        assert_eq!(flush_subnormal(f32::NAN), 0.0);
+        assert_eq!(flush_subnormal(f32::INFINITY), 0.0);
+        assert_eq!(flush_subnormal(-f32::INFINITY), 0.0);
+    }
 }
