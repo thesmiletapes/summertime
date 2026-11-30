@@ -19,3 +19,6 @@ node_modules/
 # Internal planning docs
 docs/slices/
 docs/ROADMAP.md
+
+# Local agent skills
+.agents/skills/release-notes/
