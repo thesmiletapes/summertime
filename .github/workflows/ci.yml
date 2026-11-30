@@ -201,7 +201,7 @@ jobs:
         if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
-          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF
           cmake --build vst3sdk-build --config Release --target validator
           mkdir -p vst3sdk-validator
           VALIDATOR_BIN=$(find vst3sdk-build/bin -name validator -type f | head -n 1)
@@ -280,7 +280,7 @@ jobs:
         if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
-          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF
           cmake --build vst3sdk-build --config Release --target validator
           mkdir -p vst3sdk-validator
           VALIDATOR_BIN=$(find vst3sdk-build/bin -name validator -type f | head -n 1)
