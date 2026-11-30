@@ -7,6 +7,8 @@ target/
 dist/
 *.zip
 *.wav
+!site/assets/loops/*.wav
+site/assets/wasm/*.wasm
 
 # IDE / OS
 .vscode/

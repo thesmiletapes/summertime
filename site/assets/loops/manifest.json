@@ -1,0 +1,28 @@
+{
+  "tracks": [
+    {
+      "id": "drums",
+      "label": "drums",
+      "file": "./assets/loops/drums.wav",
+      "defaultPreset": "dusty break"
+    },
+    {
+      "id": "rhodes",
+      "label": "rhodes",
+      "file": "./assets/loops/rhodes.mp3",
+      "defaultPreset": "rhodes breeze"
+    },
+    {
+      "id": "guitar",
+      "label": "guitar",
+      "file": "./assets/loops/guitar.mp3",
+      "defaultPreset": "sunlit guitar"
+    },
+    {
+      "id": "bass",
+      "label": "bass",
+      "file": "./assets/loops/bass.mp3",
+      "defaultPreset": "warm sub glue"
+    }
+  ]
+}
