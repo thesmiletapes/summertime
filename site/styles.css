@@ -1,6 +1,9 @@
 /* Hallmark · theme: custom · idea: "A warm-paper plugin page centered on a working spring-physics rack" · vibe: "tactile warm paper and six analog signals" · posture: restrained · nav: inline wordmark and four links · footer: single mast line · hero: split workbench with live rack · axes: light/grotesk-medium/warm */
+
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, cut redundant badges and kept two real plugin captures */
+
 /* Hallmark · answered F16 · selection, caret, and scrollbar themed with warm paper and ink tokens */
+
 /* Hallmark · answered F4 · .btn-primary is the single page CTA; .mode-btn fills are plugin segmented indicator pills */
 
 @font-face {
@@ -32,7 +35,6 @@
   --color-focus: #B53E2E;
   --color-ok: #3BB296;
   --color-clip: #EE895D;
-
   --color-warmth: #E86452;
   --color-warmth-soft: #F28C6A;
   --color-dust: #B88448;
@@ -45,19 +47,16 @@
   --color-noise-soft: #6CC9B2;
   --color-bloom: #E07898;
   --color-bloom-soft: #7CB2EC;
-
   --color-btn-hover: #2E2D2B;
   --color-pill-hover: #E5DDD2;
-  --shadow-rack: 0 2px 10px oklch(18% 0.01 60 / 0.07);
-  --shadow-popover: 0 8px 20px oklch(18% 0.01 60 / 0.12);
+  --shadow-rack: 0 2px 10px oklch(18% 0.01 60deg / 7%);
+  --shadow-popover: 0 8px 20px oklch(18% 0.01 60deg / 12%);
   --border-subtle: 1px solid var(--color-track);
   --border-active: 1px solid var(--color-ink-2);
-
   --font-display: "Onest", "Space Grotesk", sans-serif;
   --font-body: "Onest", "Space Grotesk", sans-serif;
   --font-wordmark: "Space Grotesk", "Onest", sans-serif;
   --font-mono: "JetBrains Mono", monospace;
-
   --space-3xs: 2px;
   --space-2xs: 4px;
   --space-xs: 8px;
@@ -67,14 +66,12 @@
   --space-xl: 40px;
   --space-2xl: 64px;
   --space-3xl: 96px;
-
   --text-display: clamp(2rem, 3.2vw, 2.85rem);
   --text-section: clamp(1.75rem, 2.85vw, 2.625rem);
   --text-title: 1.125rem;
   --text-body: 1rem;
   --text-small: 0.875rem;
   --text-xs: 0.8125rem;
-
   --radius-card: 10px;
   --radius-pill: 12px;
   --radius-mode: 8px;
@@ -82,11 +79,9 @@
   --radius-meter: 3px;
   --radius-readout: 5px;
   --radius-btn: 8px;
-
   --dur-micro: 120ms;
   --dur-short: 220ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-
   --container-max: 1280px;
 }
 
@@ -408,10 +403,6 @@ p {
   transition: opacity var(--dur-short) var(--ease-out);
 }
 
-.rack-shell.is-bypassed .rack-modules {
-  opacity: 0.45;
-}
-
 .rack-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -577,6 +568,10 @@ p {
   padding-bottom: var(--space-md);
 }
 
+.rack-shell.is-bypassed .rack-modules {
+  opacity: 0.45;
+}
+
 .module-col {
   display: flex;
   flex-direction: column;
@@ -628,13 +623,6 @@ p {
 .module-col.is-bypassed .module-name {
   color: var(--color-ink-2);
   text-decoration: line-through;
-}
-
-.module-col.is-bypassed .knob-stage,
-.module-col.is-bypassed .mode-bar,
-.module-col.is-bypassed .mode-active,
-.module-col.is-bypassed .mix-row {
-  opacity: 0.42;
 }
 
 .knob-stage {
@@ -804,6 +792,13 @@ p {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
+}
+
+.module-col.is-bypassed .knob-stage,
+.module-col.is-bypassed .mode-bar,
+.module-col.is-bypassed .mode-active,
+.module-col.is-bypassed .mix-row {
+  opacity: 0.42;
 }
 
 .mix-label {
@@ -1274,7 +1269,7 @@ p {
 }
 
 /* Responsive */
-@media (max-width: 1120px) {
+@media (width <= 1120px) {
   .hero-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-lg);
@@ -1286,7 +1281,7 @@ p {
   }
 }
 
-@media (max-width: 900px) {
+@media (width <= 900px) {
   .section-head,
   .presets-layout,
   .install-layout {
@@ -1295,7 +1290,7 @@ p {
   }
 }
 
-@media (max-width: 720px) {
+@media (width <= 720px) {
   .container {
     padding-inline: var(--space-md);
   }
@@ -1345,7 +1340,7 @@ p {
   }
 }
 
-@media (max-width: 480px) {
+@media (width <= 480px) {
   .rack-modules {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
