@@ -45,33 +45,35 @@
           </p>
         </div>
 
-        <div class="rack-shell" id="rack" role="region" aria-label="Интерактивный макет плагина summertime">
-          <div class="rack-header">
-            <span class="rack-brand">summertime</span>
+        <div class="rack-workbench">
+          <div class="rack-shell" id="rack" role="region" aria-label="Интерактивный макет плагина summertime">
+            <div class="rack-header">
+              <span class="rack-brand">summertime</span>
 
-            <div class="preset-control">
-              <button type="button" class="preset-step" id="preset-prev" aria-label="Предыдущий пресет">
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M6.5 2L3.5 5L6.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-              <button type="button" class="preset-trigger" id="preset-dropdown-btn" aria-haspopup="listbox" aria-expanded="false">
-                <span id="preset-label">sunlit guitar</span>
-              </button>
-              <button type="button" class="preset-step" id="preset-next" aria-label="Следующий пресет">
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M3.5 2L6.5 5L3.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-              <div class="preset-menu" id="preset-menu" role="listbox" aria-label="Встроенные пресеты" hidden></div>
-            </div>
+              <div class="preset-control">
+                <button type="button" class="preset-step" id="preset-prev" aria-label="Предыдущий пресет">
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                    <path d="M6.5 2L3.5 5L6.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+                <button type="button" class="preset-trigger" id="preset-dropdown-btn" aria-haspopup="listbox" aria-expanded="false">
+                  <span id="preset-label">sunlit guitar</span>
+                </button>
+                <button type="button" class="preset-step" id="preset-next" aria-label="Следующий пресет">
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                    <path d="M3.5 2L6.5 5L3.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+                <div class="preset-menu" id="preset-menu" role="listbox" aria-label="Встроенные пресеты" hidden></div>
+              </div>
 
-            <div class="rack-meter-wrap" aria-hidden="true">
-              <div class="rack-meter-track">
-                <div class="rack-meter-fill" id="rack-meter"></div>
+              <div class="rack-meter-wrap" aria-hidden="true">
+                <span class="meter-label">out</span>
+                <div class="rack-meter-track">
+                  <div class="rack-meter-fill" id="rack-meter"></div>
+                </div>
               </div>
             </div>
-          </div>
 
           <div class="rack-modules">
             <div class="module-col module-warmth" data-module="warmth">
@@ -219,7 +221,10 @@
             </div>
 
             <div class="module-col module-noise" data-module="noise">
-              <button type="button" class="module-name" data-module-toggle="noise" aria-pressed="false" title="Байпас модуля noise">noise</button>
+              <span class="module-title-row">
+                <button type="button" class="module-name" data-module-toggle="noise" aria-pressed="false" title="Байпас модуля noise">noise</button>
+                <span class="noise-dot" id="noise-dot" aria-hidden="true"></span>
+              </span>
               <div class="knob-stage">
                 <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
                 <div class="knob-control" role="slider" tabindex="0" aria-label="noise макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="noise" data-default="0">
@@ -310,6 +315,29 @@
               </div>
               <span class="out-value" id="out-readout">0.0 dB</span>
             </div>
+          </div>
+          </div>
+
+          <div class="daw-deck" id="daw-deck" role="region" aria-label="Мини-DAW для четырех дорожек">
+            <div class="daw-transport">
+              <button type="button" class="daw-play-btn" id="daw-play-btn" aria-pressed="false">
+                <svg class="icon-play" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M2.5 1.8L10 6L2.5 10.2Z" fill="currentColor"/>
+                </svg>
+                <svg class="icon-pause" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" hidden>
+                  <rect x="2.5" y="2" width="2.5" height="8" rx="0.5" fill="currentColor"/>
+                  <rect x="7" y="2" width="2.5" height="8" rx="0.5" fill="currentColor"/>
+                </svg>
+                <span id="daw-play-label">Слушать</span>
+              </button>
+
+              <button type="button" class="daw-bypass-btn" id="daw-bypass-btn" aria-pressed="false">bypass</button>
+
+              <span class="daw-status" id="daw-status" aria-live="polite">Выберите дорожку или нажмите Слушать</span>
+            </div>
+
+            <div class="daw-tracks" id="daw-tracks" role="group" aria-label="Дорожки"></div>
+            <p class="daw-error" id="daw-error" role="alert" hidden></p>
           </div>
         </div>
       </div>

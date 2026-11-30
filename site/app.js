@@ -136,6 +136,31 @@
 
   const MODULES = ["warmth", "dust", "air", "wobble", "noise", "bloom"];
   const CATEGORY_ORDER = ["init", "drum bus", "melodic", "bass", "master"];
+  const MODE_ENUMS = {
+    warmth_mode: { tape: 0, tube: 1, crunch: 2 },
+    dust_mode: { mpc: 0, vinyl: 1, lofi: 2 },
+    air_mode: { fresh: 0, silk: 1, muff: 2 },
+    wobble_mode: { wow: 0, tape: 1, warped: 2 },
+    noise_mode: { tape: 0, vinyl: 1, pink: 2, muff: 3 },
+    bloom_mode: { room: 0, hall: 1, smile: 2, shimmer: 3 }
+  };
+  const PARAM_IDS = {
+    warmth: 0, warmth_mode: 1, warmth_mix: 2, warmth_bypass: 3,
+    dust: 4, dust_mode: 5, dust_mix: 6, dust_bypass: 7,
+    air: 8, air_mode: 9, air_mix: 10, air_bypass: 11,
+    wobble: 12, wobble_mode: 13, wobble_mix: 14, wobble_bypass: 15,
+    noise: 16, noise_mode: 17, noise_mix: 18, noise_bypass: 19,
+    bloom: 20, bloom_mode: 21, bloom_mix: 22, bloom_bypass: 23,
+    out_gain_db: 24,
+    bypass: 25
+  };
+  const MAX_AUDIO_FILE_BYTES = 20 * 1024 * 1024;
+  const MAX_AUDIO_DURATION_SEC = 120;
+  const MIN_SAMPLE_RATE = 44100;
+  const MAX_SAMPLE_RATE = 192000;
+  const WASM_URL = "./assets/wasm/summertime.wasm";
+  const MANIFEST_URL = "./assets/loops/manifest.json";
+  const WORKLET_URL = "./audio-worklet.js";
 
   const rackEl = document.getElementById("rack");
   if (!rackEl) return;
@@ -195,9 +220,20 @@
   const animPhases = { warmth: 0, dust: 0, air: 0, wobble: 0, noise: 0, bloom: 0 };
   const IDLE_CANVAS_INTERVAL_MS = 50;
   let isAudioPlaying = false;
+  let globalBypass = false;
+  let activeTrackIdx = 0;
+  let tracks = [];
+  let audioCtx = null;
+  let workletNode = null;
+  let engineInitPromise = null;
+  let wasmReady = false;
+  let liveOutPeak = 0;
+  let liveNoiseActivity = 0;
   let lastCanvasPaintTime = 0;
   let lastMeterLevelStr = "";
   let lastMeterHot = null;
+  let lastNoiseDotOpacity = "";
+  let lastNoiseDotTransform = "";
 
   for (const mod of MODULES) {
     knobTargets[mod] = state[mod];
@@ -277,11 +313,18 @@
   const outReadoutEl = document.getElementById("out-readout");
   let lastOutReadoutStr = "";
   const meterEl = document.getElementById("rack-meter");
+  const noiseDotEl = document.getElementById("noise-dot");
   const presetLabelEl = document.getElementById("preset-label");
   const presetPrevBtn = document.getElementById("preset-prev");
   const presetNextBtn = document.getElementById("preset-next");
   const presetDropdownBtn = document.getElementById("preset-dropdown-btn");
   const presetMenuEl = document.getElementById("preset-menu");
+  const dawPlayBtn = document.getElementById("daw-play-btn");
+  const dawPlayLabel = document.getElementById("daw-play-label");
+  const dawBypassBtn = document.getElementById("daw-bypass-btn");
+  const dawStatusEl = document.getElementById("daw-status");
+  const dawTracksEl = document.getElementById("daw-tracks");
+  const dawErrorEl = document.getElementById("daw-error");
 
   function renderKnobVisual(param, norm) {
     const node = knobNodes.get(param);
@@ -391,13 +434,68 @@
     return -1;
   }
 
+  function createTrackParams(presetIdx) {
+    const safeIdx = presetIdx >= 0 && presetIdx < PRESETS.length ? presetIdx : 0;
+    return Object.assign({
+      warmth_bypass: false,
+      dust_bypass: false,
+      air_bypass: false,
+      wobble_bypass: false,
+      noise_bypass: false,
+      bloom_bypass: false
+    }, PRESETS[safeIdx].params);
+  }
+
+  function paramToNumericValue(key, rawValue) {
+    if (key in MODE_ENUMS) {
+      return MODE_ENUMS[key][rawValue] ?? 0;
+    }
+    if (typeof rawValue === "boolean") {
+      return rawValue ? 1 : 0;
+    }
+    return Number(rawValue);
+  }
+
+  function postWorkletParam(trackIdx, key, rawValue) {
+    if (!workletNode) return;
+    const id = PARAM_IDS[key];
+    if (typeof id !== "number") return;
+    workletNode.port.postMessage({
+      type: "set-param",
+      track: trackIdx,
+      id,
+      value: paramToNumericValue(key, rawValue)
+    });
+  }
+
+  function syncTrackCardSub(trackIdx) {
+    const track = tracks[trackIdx];
+    if (!track || !track.subEl) return;
+    const presetLabel = track.presetIdx >= 0 ? PRESETS[track.presetIdx].name : "custom";
+    track.subEl.textContent = track.customName ? `${track.customName} · ${presetLabel}` : presetLabel;
+  }
+
+  function commitParamChange(key, value) {
+    state[key] = value;
+    const track = tracks[activeTrackIdx];
+    if (track) {
+      track.params[key] = value;
+      postWorkletParam(activeTrackIdx, key, value);
+    }
+  }
+
   function updatePresetUI() {
     const matched = findMatchingPreset();
     if (matched >= 0) {
       activePresetIdx = matched;
       presetLabelEl.textContent = PRESETS[matched].name;
     } else {
+      activePresetIdx = -1;
       presetLabelEl.textContent = "custom";
+    }
+    if (tracks[activeTrackIdx]) {
+      tracks[activeTrackIdx].presetIdx = matched;
+      syncTrackCardSub(activeTrackIdx);
     }
     if (presetMenuEl) {
       presetMenuEl.querySelectorAll(".preset-item").forEach((item) => {
@@ -451,6 +549,20 @@
       knobTargets[`${mod}_mix`] = state[`${mod}_mix`];
     }
     knobTargets.out_gain_db = dbToNorm(state.out_gain_db);
+
+    const track = tracks[activeTrackIdx];
+    if (track) {
+      Object.assign(track.params, state);
+      track.presetIdx = safeIdx;
+      if (workletNode) {
+        workletNode.port.postMessage({
+          type: "apply-preset",
+          track: activeTrackIdx,
+          presetIndex: safeIdx
+        });
+      }
+    }
+
     for (const param of Object.keys(knobTargets)) {
       syncAriaNow(param, knobTargets[param]);
       if (reducedMotionQuery.matches || !isRackVisible) {
@@ -467,11 +579,8 @@
   function setKnobTarget(param, norm) {
     const clamped = Math.min(1, Math.max(0, norm));
     knobTargets[param] = clamped;
-    if (param === "out_gain_db") {
-      state.out_gain_db = normToDb(clamped);
-    } else {
-      state[param] = clamped;
-    }
+    const rawVal = param === "out_gain_db" ? normToDb(clamped) : clamped;
+    commitParamChange(param, rawVal);
     syncAriaNow(param, clamped);
     if (reducedMotionQuery.matches || !isRackVisible) {
       knobDisplays[param] = clamped;
@@ -481,13 +590,48 @@
     ensureLoop();
   }
 
+  function selectTrack(idx) {
+    if (idx < 0 || idx >= tracks.length) return;
+    activeTrackIdx = idx;
+    const track = tracks[idx];
+    Object.assign(state, track.params);
+    for (const mod of MODULES) {
+      knobTargets[mod] = state[mod];
+      knobTargets[`${mod}_mix`] = state[`${mod}_mix`];
+    }
+    knobTargets.out_gain_db = dbToNorm(state.out_gain_db);
+    for (const param of Object.keys(knobTargets)) {
+      syncAriaNow(param, knobTargets[param]);
+      if (reducedMotionQuery.matches || !isRackVisible) {
+        knobDisplays[param] = knobTargets[param];
+        renderKnobVisual(param, knobDisplays[param]);
+      }
+    }
+    syncModeButtons();
+    syncModuleBypassUI();
+    updatePresetUI();
+    for (let i = 0; i < tracks.length; i += 1) {
+      const card = tracks[i].cardEl;
+      if (card) {
+        card.classList.toggle("is-active", i === idx);
+      }
+      if (tracks[i].selectBtn) {
+        tracks[i].selectBtn.setAttribute("aria-pressed", i === idx ? "true" : "false");
+      }
+    }
+    if (workletNode) {
+      workletNode.port.postMessage({ type: "set-active-track", track: idx });
+    }
+    ensureLoop();
+  }
+
   // Procedural module animations faithfully adapted from crates/summertime-plugin/src/ui_anim.rs
   function paintModuleHalo(mod, norm, phase, stage) {
     const { canvas, ctx } = stage;
     if (!ctx) return;
     const w = canvas.width;
     const h = canvas.height;
-    const tier = state[`${mod}_bypass`] ? 0 : quantizeTier(norm);
+    const tier = (globalBypass || state[`${mod}_bypass`]) ? 0 : quantizeTier(norm);
     if (tier === 0) {
       if (!stage.cleared) {
         ctx.clearRect(0, 0, w, h);
@@ -678,26 +822,51 @@
   let lastTime = 0;
   let isRackVisible = true;
 
-  function updateMeter(now) {
+  function updateMeter() {
     if (!meterEl) return;
-    let energy = 0;
-    for (const mod of MODULES) {
-      if (!state[`${mod}_bypass`]) {
-        energy += state[mod] * state[`${mod}_mix`];
+    let level = 0;
+    let isHot = false;
+    if (isAudioPlaying) {
+      if (liveOutPeak > 0.0001) {
+        const db = 20 * Math.log10(liveOutPeak);
+        level = Math.min(1, Math.max(0, (db + 60) / 60));
+        isHot = liveOutPeak > 1.0;
       }
+    } else if (!workletNode && !globalBypass) {
+      let energy = 0;
+      for (const mod of MODULES) {
+        if (!state[`${mod}_bypass`]) {
+          energy += state[mod] * state[`${mod}_mix`];
+        }
+      }
+      const baseLevel = Math.min(1, energy / 3.2 + (state.out_gain_db > 0 ? state.out_gain_db / 24 : 0));
+      level = energy > 0.01 ? Math.min(1, Math.max(0.08, baseLevel)) : 0;
+      isHot = state.out_gain_db > 4;
     }
-    const baseLevel = Math.min(1, energy / 3.2 + (state.out_gain_db > 0 ? state.out_gain_db / 24 : 0));
-    const pulse = (reducedMotionQuery.matches || !isAudioPlaying) ? 0 : Math.sin(now * 0.004) * 0.04;
-    const level = energy > 0.01 ? Math.min(1, Math.max(0.08, baseLevel + pulse)) : 0;
     const levelStr = level.toFixed(3);
     if (lastMeterLevelStr !== levelStr) {
       meterEl.style.transform = `scaleX(${levelStr})`;
       lastMeterLevelStr = levelStr;
     }
-    const isHot = state.out_gain_db > 4;
     if (lastMeterHot !== isHot) {
       meterEl.classList.toggle("is-hot", isHot);
       lastMeterHot = isHot;
+    }
+
+    if (noiseDotEl) {
+      const activeNoise = isAudioPlaying && !globalBypass && !state.noise_bypass
+        ? Math.min(1, Math.max(0, liveNoiseActivity))
+        : 0;
+      const opStr = (0.15 + activeNoise * 0.85).toFixed(2);
+      const tfStr = `scale(${(0.85 + activeNoise * 0.4).toFixed(2)})`;
+      if (lastNoiseDotOpacity !== opStr) {
+        noiseDotEl.style.opacity = opStr;
+        lastNoiseDotOpacity = opStr;
+      }
+      if (lastNoiseDotTransform !== tfStr) {
+        noiseDotEl.style.transform = tfStr;
+        lastNoiseDotTransform = tfStr;
+      }
     }
   }
 
@@ -727,7 +896,7 @@
     let anyModuleActive = false;
     for (const mod of MODULES) {
       const val = knobDisplays[mod];
-      const bypassed = Boolean(state[`${mod}_bypass`]);
+      const bypassed = globalBypass || Boolean(state[`${mod}_bypass`]);
       const tier = bypassed ? 0 : quantizeTier(val);
       if (tier > 0 && !reducedMotionQuery.matches) {
         anyModuleActive = true;
@@ -742,7 +911,7 @@
       lastCanvasPaintTime = now;
       for (const mod of MODULES) {
         const val = knobDisplays[mod];
-        const bypassed = Boolean(state[`${mod}_bypass`]);
+        const bypassed = globalBypass || Boolean(state[`${mod}_bypass`]);
         const tier = bypassed ? 0 : quantizeTier(val);
         if (tier > 0 && !reducedMotionQuery.matches) {
           const speedStep = Math.round(val * 50);
@@ -756,7 +925,7 @@
       }
     }
 
-    updateMeter(now);
+    updateMeter();
 
     if (stillAnimating || anyModuleActive || isAudioPlaying) {
       rafId = requestAnimationFrame(tick);
@@ -841,7 +1010,7 @@
     const val = btn.dataset.value;
     const labelEl = document.querySelector(`[data-mode-label="${mod}"]`);
     btn.addEventListener("click", () => {
-      state[`${mod}_mode`] = val;
+      commitParamChange(`${mod}_mode`, val);
       syncModeButtons();
       updatePresetUI();
       ensureLoop();
@@ -864,7 +1033,8 @@
     const mod = btn.dataset.moduleToggle;
     if (!mod) return;
     btn.addEventListener("click", () => {
-      state[`${mod}_bypass`] = !state[`${mod}_bypass`];
+      const nextBypass = !state[`${mod}_bypass`];
+      commitParamChange(`${mod}_bypass`, nextBypass);
       syncModuleBypassUI();
       ensureLoop();
     });
@@ -1000,6 +1170,458 @@
     }
   });
 
+  function setDawStatus(text) {
+    if (dawStatusEl) dawStatusEl.textContent = text;
+  }
+
+  function showDawError(text) {
+    if (!dawErrorEl) return;
+    if (text) {
+      dawErrorEl.textContent = text;
+      dawErrorEl.hidden = false;
+    } else {
+      dawErrorEl.textContent = "";
+      dawErrorEl.hidden = true;
+    }
+  }
+
+  function syncTransportUI() {
+    if (dawPlayBtn) {
+      dawPlayBtn.setAttribute("aria-pressed", isAudioPlaying ? "true" : "false");
+      const playIcon = dawPlayBtn.querySelector(".icon-play");
+      const pauseIcon = dawPlayBtn.querySelector(".icon-pause");
+      if (playIcon) playIcon.toggleAttribute("hidden", isAudioPlaying);
+      if (pauseIcon) pauseIcon.toggleAttribute("hidden", !isAudioPlaying);
+    }
+    if (dawPlayLabel) {
+      dawPlayLabel.textContent = isAudioPlaying ? "Пауза" : "Слушать";
+    }
+    if (dawBypassBtn) {
+      dawBypassBtn.setAttribute("aria-pressed", globalBypass ? "true" : "false");
+    }
+    rackEl.classList.toggle("is-bypassed", globalBypass);
+  }
+
+  async function validateAudioFilePreDecode(file) {
+    if (!file) throw new Error("Файл не выбран.");
+    const dotIdx = file.name.lastIndexOf(".");
+    const ext = dotIdx >= 0 ? file.name.slice(dotIdx + 1).toLowerCase() : "";
+    if (ext !== "wav" && ext !== "mp3") {
+      throw new Error("Поддерживаются только файлы .wav и .mp3.");
+    }
+    if (file.size <= 0 || file.size > MAX_AUDIO_FILE_BYTES) {
+      throw new Error("Размер файла должен быть не больше 20 МБ.");
+    }
+    const headerBuf = await file.slice(0, 12).arrayBuffer();
+    const b = new Uint8Array(headerBuf);
+    if (b.length < 4) {
+      throw new Error("Файл слишком короткий для распознавания формата.");
+    }
+    if (ext === "wav") {
+      const isRiff = b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46;
+      const isWave = b.length >= 12 && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45;
+      if (!isRiff || !isWave) {
+        throw new Error("Некорректный заголовок WAV (ожидается RIFF/WAVE).");
+      }
+    } else {
+      const isId3 = b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33;
+      const isMpegSync = b[0] === 0xff && (b[1] & 0xe0) === 0xe0 && (b[1] & 0x18) !== 0x08 && (b[1] & 0x06) !== 0x00;
+      if (!isId3 && !isMpegSync) {
+        throw new Error("Некорректный заголовок MP3 (ожидается ID3 или MPEG sync).");
+      }
+    }
+  }
+
+  function validateDecodedAudio(decoded) {
+    if (!decoded || decoded.numberOfChannels < 1) {
+      throw new Error("Аудиофайл не содержит каналов.");
+    }
+    if (!Number.isFinite(decoded.duration) || decoded.duration <= 0 || decoded.duration > MAX_AUDIO_DURATION_SEC) {
+      throw new Error("Длительность аудио должна быть от 0 до 120 секунд.");
+    }
+    if (decoded.sampleRate < MIN_SAMPLE_RATE || decoded.sampleRate > MAX_SAMPLE_RATE) {
+      throw new Error("Частота дискретизации должна быть в пределах 44100-192000 Гц.");
+    }
+  }
+
+  async function prepareStereoBuffers(decoded, targetSampleRate) {
+    let sourceBuf = decoded;
+    if (decoded.sampleRate !== targetSampleRate) {
+      const targetLength = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
+      const offline = new OfflineAudioContext(2, targetLength, targetSampleRate);
+      const src = offline.createBufferSource();
+      src.buffer = decoded;
+      src.connect(offline.destination);
+      src.start(0);
+      sourceBuf = await offline.startRendering();
+    }
+    const left = new Float32Array(sourceBuf.getChannelData(0));
+    const right = sourceBuf.numberOfChannels > 1
+      ? new Float32Array(sourceBuf.getChannelData(1))
+      : new Float32Array(left);
+    return { left, right };
+  }
+
+  async function decodeAndPrepareArrayBuffer(ctx, arrayBuf) {
+    let decoded;
+    try {
+      decoded = await ctx.decodeAudioData(arrayBuf);
+    } catch {
+      throw new Error("Не удалось декодировать аудиофайл.");
+    }
+    validateDecodedAudio(decoded);
+    return prepareStereoBuffers(decoded, ctx.sampleRate);
+  }
+
+  function sendTrackBuffersToWorklet(trackIdx, left, right) {
+    if (!workletNode) return;
+    workletNode.port.postMessage(
+      { type: "load-track", track: trackIdx, left, right },
+      [left.buffer, right.buffer]
+    );
+  }
+
+  function sendAllTrackStateToWorklet(trackIdx) {
+    const track = tracks[trackIdx];
+    if (!track || !workletNode) return;
+    if (track.presetIdx >= 0) {
+      workletNode.port.postMessage({
+        type: "apply-preset",
+        track: trackIdx,
+        presetIndex: track.presetIdx
+      });
+    } else {
+      for (const [key, val] of Object.entries(track.params)) {
+        postWorkletParam(trackIdx, key, val);
+      }
+    }
+    for (const mod of MODULES) {
+      const bypassKey = `${mod}_bypass`;
+      if (track.params[bypassKey]) {
+        postWorkletParam(trackIdx, bypassKey, true);
+      }
+    }
+    workletNode.port.postMessage({ type: "set-track-mute", track: trackIdx, muted: track.muted });
+    workletNode.port.postMessage({ type: "set-track-solo", track: trackIdx, solo: track.solo });
+  }
+
+  async function loadDefaultTrackLoop(trackIdx, ctx) {
+    const track = tracks[trackIdx];
+    if (!track || track.decoded) return;
+    if (track.pendingAudio) {
+      sendTrackBuffersToWorklet(trackIdx, track.pendingAudio.left, track.pendingAudio.right);
+      track.pendingAudio = null;
+      track.decoded = true;
+      return;
+    }
+    const res = await fetch(track.file);
+    if (!res.ok) {
+      throw new Error(`Не удалось загрузить ${track.label}`);
+    }
+    const buf = await res.arrayBuffer();
+    const { left, right } = await decodeAndPrepareArrayBuffer(ctx, buf);
+    sendTrackBuffersToWorklet(trackIdx, left, right);
+    track.decoded = true;
+  }
+
+  async function handleTrackFileUpload(trackIdx, file) {
+    const track = tracks[trackIdx];
+    if (!track) return;
+    showDawError("");
+    try {
+      await validateAudioFilePreDecode(file);
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        throw new Error("Браузер не поддерживает Web Audio API.");
+      }
+      const ctx = audioCtx || new AudioCtx();
+      if (!audioCtx) audioCtx = ctx;
+      const buf = await file.arrayBuffer();
+      const { left, right } = await decodeAndPrepareArrayBuffer(ctx, buf);
+      track.customName = file.name;
+      syncTrackCardSub(trackIdx);
+      if (workletNode) {
+        sendTrackBuffersToWorklet(trackIdx, left, right);
+        track.decoded = true;
+        track.pendingAudio = null;
+      } else {
+        track.pendingAudio = { left, right };
+        track.decoded = false;
+      }
+      setDawStatus(`${track.label}: ${file.name}`);
+    } catch (err) {
+      showDawError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function ensureAudioEngine() {
+    if (workletNode && wasmReady) return true;
+    if (engineInitPromise) return engineInitPromise;
+
+    engineInitPromise = (async () => {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx || !("audioWorklet" in AudioCtx.prototype)) {
+        throw new Error("AudioWorklet не поддерживается в этом браузере.");
+      }
+
+      setDawStatus("Загрузка WASM и дорожек...");
+      if (!audioCtx) {
+        audioCtx = new AudioCtx();
+      }
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+
+      const [wasmRes] = await Promise.all([
+        fetch(WASM_URL),
+        audioCtx.audioWorklet.addModule(WORKLET_URL)
+      ]);
+      if (!wasmRes.ok) {
+        throw new Error("Не найден модуль summertime.wasm (соберите crate summertime-wasm).");
+      }
+      const wasmBytes = await wasmRes.arrayBuffer();
+
+      const node = new AudioWorkletNode(audioCtx, "summertime-worklet", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2]
+      });
+      node.connect(audioCtx.destination);
+      workletNode = node;
+
+      const readyPromise = new Promise((resolve, reject) => {
+        node.port.onmessage = (event) => {
+          const msg = event.data;
+          if (!msg) return;
+          if (msg.type === "wasm-ready") {
+            wasmReady = true;
+            resolve();
+          } else if (msg.type === "wasm-error") {
+            reject(new Error(msg.error || "Ошибка инициализации WASM"));
+          } else if (msg.type === "telemetry") {
+            liveOutPeak = msg.peak || 0;
+            liveNoiseActivity = msg.noiseActivity || 0;
+          }
+        };
+      });
+
+      node.port.postMessage({ type: "init-wasm", wasmBytes }, [wasmBytes]);
+      await readyPromise;
+
+      for (let i = 0; i < tracks.length; i += 1) {
+        sendAllTrackStateToWorklet(i);
+      }
+      node.port.postMessage({ type: "set-active-track", track: activeTrackIdx });
+      node.port.postMessage({ type: "set-global-bypass", bypass: globalBypass });
+
+      await Promise.all(tracks.map((_, idx) => loadDefaultTrackLoop(idx, audioCtx)));
+      setDawStatus("Готово · 4 дорожки");
+      return true;
+    })();
+
+    try {
+      return await engineInitPromise;
+    } catch (err) {
+      engineInitPromise = null;
+      workletNode = null;
+      wasmReady = false;
+      throw err;
+    }
+  }
+
+  function renderTrackCards() {
+    if (!dawTracksEl) return;
+    dawTracksEl.innerHTML = "";
+    tracks.forEach((track, idx) => {
+      const card = document.createElement("div");
+      card.className = "track-card";
+      if (idx === activeTrackIdx) card.classList.add("is-active");
+
+      const selectBtn = document.createElement("button");
+      selectBtn.type = "button";
+      selectBtn.className = "track-select";
+      selectBtn.setAttribute("aria-pressed", idx === activeTrackIdx ? "true" : "false");
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "track-name";
+      nameEl.textContent = track.label;
+
+      const subEl = document.createElement("span");
+      subEl.className = "track-sub";
+      selectBtn.appendChild(nameEl);
+      selectBtn.appendChild(subEl);
+      selectBtn.addEventListener("click", () => selectTrack(idx));
+
+      const actions = document.createElement("div");
+      actions.className = "track-actions";
+
+      const muteBtn = document.createElement("button");
+      muteBtn.type = "button";
+      muteBtn.className = "track-btn track-mute";
+      muteBtn.textContent = "M";
+      muteBtn.setAttribute("aria-label", `Заглушить дорожку ${track.label}`);
+      muteBtn.setAttribute("aria-pressed", "false");
+      muteBtn.addEventListener("click", () => {
+        track.muted = !track.muted;
+        muteBtn.setAttribute("aria-pressed", track.muted ? "true" : "false");
+        if (workletNode) {
+          workletNode.port.postMessage({ type: "set-track-mute", track: idx, muted: track.muted });
+        }
+      });
+
+      const soloBtn = document.createElement("button");
+      soloBtn.type = "button";
+      soloBtn.className = "track-btn track-solo";
+      soloBtn.textContent = "S";
+      soloBtn.setAttribute("aria-label", `Соло дорожки ${track.label}`);
+      soloBtn.setAttribute("aria-pressed", "false");
+      soloBtn.addEventListener("click", () => {
+        track.solo = !track.solo;
+        soloBtn.setAttribute("aria-pressed", track.solo ? "true" : "false");
+        if (workletNode) {
+          workletNode.port.postMessage({ type: "set-track-solo", track: idx, solo: track.solo });
+        }
+      });
+
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.className = "track-file-input";
+      fileInput.accept = ".wav,.mp3,audio/wav,audio/mpeg";
+      fileInput.hidden = true;
+      fileInput.setAttribute("aria-label", `Выбрать аудио для ${track.label}`);
+      fileInput.addEventListener("change", () => {
+        const chosen = fileInput.files?.[0];
+        if (chosen) handleTrackFileUpload(idx, chosen);
+        fileInput.value = "";
+      });
+
+      const uploadBtn = document.createElement("button");
+      uploadBtn.type = "button";
+      uploadBtn.className = "track-btn track-upload";
+      uploadBtn.textContent = "+ файл";
+      uploadBtn.title = `Загрузить WAV/MP3 на ${track.label}`;
+      uploadBtn.setAttribute("aria-label", `Загрузить WAV или MP3 на дорожку ${track.label}`);
+      uploadBtn.addEventListener("click", () => fileInput.click());
+
+      card.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        card.classList.add("is-dragover");
+      });
+      card.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        card.classList.add("is-dragover");
+      });
+      card.addEventListener("dragleave", (e) => {
+        if (!card.contains(e.relatedTarget)) {
+          card.classList.remove("is-dragover");
+        }
+      });
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("is-dragover");
+        const dropped = e.dataTransfer?.files?.[0];
+        if (dropped) handleTrackFileUpload(idx, dropped);
+      });
+
+      actions.appendChild(muteBtn);
+      actions.appendChild(soloBtn);
+      actions.appendChild(uploadBtn);
+      actions.appendChild(fileInput);
+
+      card.appendChild(selectBtn);
+      card.appendChild(actions);
+      dawTracksEl.appendChild(card);
+
+      track.cardEl = card;
+      track.selectBtn = selectBtn;
+      track.subEl = subEl;
+      syncTrackCardSub(idx);
+    });
+  }
+
+  async function loadTracksManifest() {
+    try {
+      const res = await fetch(MANIFEST_URL);
+      if (!res.ok) throw new Error("Не удалось загрузить manifest.json");
+      const data = await res.json();
+      if (!data || !Array.isArray(data.tracks) || data.tracks.length === 0) {
+        throw new Error("Пустой manifest.json дорожек");
+      }
+      tracks = data.tracks.slice(0, 4).map((item) => {
+        const presetIdx = PRESETS.findIndex((p) => p.name === item.defaultPreset);
+        const safePresetIdx = presetIdx >= 0 ? presetIdx : 0;
+        return {
+          id: String(item.id || ""),
+          label: String(item.label || item.id || "track"),
+          file: String(item.file || ""),
+          defaultPreset: String(item.defaultPreset || ""),
+          presetIdx: safePresetIdx,
+          params: createTrackParams(safePresetIdx),
+          muted: false,
+          solo: false,
+          customName: null,
+          pendingAudio: null,
+          decoded: false,
+          cardEl: null,
+          selectBtn: null,
+          subEl: null
+        };
+      });
+      renderTrackCards();
+      selectTrack(0);
+    } catch (err) {
+      setDawStatus("Мини-DAW недоступен без HTTP-сервера");
+      showDawError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  dawPlayBtn?.addEventListener("click", async () => {
+    showDawError("");
+    if (isAudioPlaying) {
+      isAudioPlaying = false;
+      liveOutPeak = 0;
+      liveNoiseActivity = 0;
+      if (workletNode) {
+        workletNode.port.postMessage({ type: "set-playing", playing: false });
+      }
+      syncTransportUI();
+      updateMeter();
+      setDawStatus("Пауза");
+      ensureLoop();
+      return;
+    }
+
+    try {
+      dawPlayBtn.disabled = true;
+      await ensureAudioEngine();
+      if (audioCtx && audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+      isAudioPlaying = true;
+      workletNode.port.postMessage({ type: "set-playing", playing: true });
+      syncTransportUI();
+      setDawStatus("Воспроизведение · 4 дорожки");
+      ensureLoop();
+    } catch (err) {
+      isAudioPlaying = false;
+      syncTransportUI();
+      const msg = err instanceof Error ? err.message : String(err);
+      setDawStatus("Ошибка аудиодвижка");
+      showDawError(msg);
+    } finally {
+      dawPlayBtn.disabled = false;
+    }
+  });
+
+  dawBypassBtn?.addEventListener("click", () => {
+    globalBypass = !globalBypass;
+    if (workletNode) {
+      workletNode.port.postMessage({ type: "set-global-bypass", bypass: globalBypass });
+    }
+    syncTransportUI();
+    ensureLoop();
+  });
+
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && isRackVisible) {
       ensureLoop();
@@ -1021,9 +1643,11 @@
   buildPresetMenu();
   syncModeButtons();
   syncModuleBypassUI();
+  syncTransportUI();
   updatePresetUI();
   for (const param of Object.keys(knobDisplays)) {
     renderKnobVisual(param, knobDisplays[param]);
   }
+  loadTracksManifest();
   ensureLoop();
 })();
