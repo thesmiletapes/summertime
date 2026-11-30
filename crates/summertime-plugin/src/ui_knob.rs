@@ -57,63 +57,73 @@ pub fn draw_knob(
     dt: f32,
     accent_start: Color32,
     accent_end: Color32,
+    enabled: bool,
 ) -> KnobOutput {
     let (rect, _) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::hover());
-    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let sense = if enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
 
     let mut wheel_active = false;
 
-    if response.drag_started() {
-        setter.begin_set_parameter(param);
-    }
-
-    if response.dragged() {
-        let dy = response.drag_delta().y;
-        if dy.abs() > f32::EPSILON {
-            let fine = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
-            let scale = if fine {
-                DRAG_SENSITIVITY * FINE_MULTIPLIER
-            } else {
-                DRAG_SENSITIVITY
-            };
-            let next = (param.unmodulated_normalized_value() - dy * scale).clamp(0.0, 1.0);
-            setter.set_parameter_normalized(param, next);
-        }
-    }
-
-    if response.drag_stopped() {
-        setter.end_set_parameter(param);
-    }
-
-    if response.double_clicked() {
-        setter.begin_set_parameter(param);
-        setter.set_parameter_normalized(param, param.default_normalized_value());
-        setter.end_set_parameter(param);
-    }
-
-    if response.hovered() {
-        let (scroll_y, fine) = ui.input(|i| {
-            (
-                i.smooth_scroll_delta.y,
-                i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command,
-            )
-        });
-        if scroll_y.abs() > f32::EPSILON {
-            wheel_active = true;
-            let scale = if fine {
-                WHEEL_SENSITIVITY * FINE_MULTIPLIER
-            } else {
-                WHEEL_SENSITIVITY
-            };
-            let next = (param.unmodulated_normalized_value() + scroll_y * scale).clamp(0.0, 1.0);
+    if enabled {
+        if response.drag_started() {
             setter.begin_set_parameter(param);
-            setter.set_parameter_normalized(param, next);
+        }
+
+        if response.dragged() {
+            let dy = response.drag_delta().y;
+            if dy.abs() > f32::EPSILON {
+                let fine =
+                    ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
+                let scale = if fine {
+                    DRAG_SENSITIVITY * FINE_MULTIPLIER
+                } else {
+                    DRAG_SENSITIVITY
+                };
+                let next = (param.unmodulated_normalized_value() - dy * scale).clamp(0.0, 1.0);
+                setter.set_parameter_normalized(param, next);
+            }
+        }
+
+        if response.drag_stopped() {
             setter.end_set_parameter(param);
+        }
+
+        if response.double_clicked() {
+            setter.begin_set_parameter(param);
+            setter.set_parameter_normalized(param, param.default_normalized_value());
+            setter.end_set_parameter(param);
+        }
+
+        if response.hovered() {
+            let (scroll_y, fine) = ui.input(|i| {
+                (
+                    i.smooth_scroll_delta.y,
+                    i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command,
+                )
+            });
+            if scroll_y.abs() > f32::EPSILON {
+                wheel_active = true;
+                let scale = if fine {
+                    WHEEL_SENSITIVITY * FINE_MULTIPLIER
+                } else {
+                    WHEEL_SENSITIVITY
+                };
+                let next =
+                    (param.unmodulated_normalized_value() + scroll_y * scale).clamp(0.0, 1.0);
+                setter.begin_set_parameter(param);
+                setter.set_parameter_normalized(param, next);
+                setter.end_set_parameter(param);
+            }
         }
     }
 
     let target_norm = param.modulated_normalized_value().clamp(0.0, 1.0);
-    let target_hover = if response.hovered() || response.dragged() {
+    let target_hover = if enabled && (response.hovered() || response.dragged()) {
         1.0
     } else {
         0.0
@@ -124,7 +134,7 @@ pub fn draw_knob(
 
     let animating =
         is_animating(state.display_norm, target_norm) || is_animating(state.hover_t, target_hover);
-    let interacting = response.dragged() || wheel_active;
+    let interacting = enabled && (response.dragged() || wheel_active);
 
     paint_knob(
         ui,
@@ -136,7 +146,7 @@ pub fn draw_knob(
         accent_end,
     );
 
-    if response.hovered() || response.dragged() {
+    if enabled && (response.hovered() || response.dragged()) {
         paint_readout_pill(ui, id, rect, &param.to_string());
     }
 

@@ -138,7 +138,7 @@ impl Plugin for SummertimePlugin {
                 WINDOW_SIZE.width * scale,
                 WINDOW_SIZE.height * scale,
             ),
-            scale,
+            1.0,
         );
         let resize_hint = nice_plug::editor::ResizeHint {
             can_resize: true,

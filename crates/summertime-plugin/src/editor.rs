@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use nice_plug::{context::gui::GuiContext, editor::dpi::LogicalSize, prelude::*};
 use nice_plug_egui::NiceEguiApp;
@@ -41,8 +40,9 @@ const PRESET_MATCH_TOLERANCE: f32 = 1e-3;
 const PRESET_PILL_WIDTH: f32 = 224.0;
 const PRESET_PILL_HEIGHT: f32 = 24.0;
 const PRESET_DROPDOWN_WIDTH: f32 = 224.0;
+const PRESET_PILL_MAX_CHARS: usize = 24;
+const PRESET_ROW_MAX_CHARS: usize = 20;
 const SCALE_STEPS: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
-const RESIZE_SETTLE_DELAY: Duration = Duration::from_millis(120);
 const MAX_UNDO_STEPS: usize = 64;
 const PRESET_CATEGORY_ORDER: [PresetCategory; 5] = [
     PresetCategory::Init,
@@ -64,11 +64,14 @@ pub struct SummertimeEditor {
     last_preset_idx: Option<usize>,
     last_user_preset_name: Option<String>,
     preset_dropdown_open: bool,
+    pending_delete_user_preset: Option<usize>,
     user_presets: Vec<UserPreset>,
     skipped_user_presets: usize,
     user_presets_dirty: Arc<AtomicBool>,
-    resize_pending_since: Option<Instant>,
-    pending_logical_w: f32,
+    current_zoom: f32,
+    target_zoom: f32,
+    save_btn_alpha: f32,
+    help_hover_t: f32,
     undo_stack: Vec<SummertimeParams>,
     redo_stack: Vec<SummertimeParams>,
     gesture_start_snapshot: Option<SummertimeParams>,
@@ -84,14 +87,20 @@ struct ModuleUiState {
     macro_knob: KnobState,
     mix_knob: KnobState,
     anim_state: ModuleAnimState,
+    bypass_t: f32,
 }
 
 impl ModuleUiState {
-    fn from_params(macro_param: &FloatParam, mix_param: &FloatParam) -> Self {
+    fn from_params(
+        macro_param: &FloatParam,
+        mix_param: &FloatParam,
+        bypass_param: &BoolParam,
+    ) -> Self {
         Self {
             macro_knob: KnobState::new(macro_param.modulated_normalized_value()),
             mix_knob: KnobState::new(mix_param.modulated_normalized_value()),
             anim_state: ModuleAnimState::default(),
+            bypass_t: if bypass_param.value() { 1.0 } else { 0.0 },
         }
     }
 }
@@ -100,17 +109,19 @@ impl SummertimeEditor {
     /// Creates a persistent editor state wrapper around shared parameters and telemetry.
     pub fn new(params: Arc<SummertimeHostParams>, telemetry: Arc<UiTelemetry>) -> Self {
         let modules = [
-            ModuleUiState::from_params(&params.warmth, &params.warmth_mix),
-            ModuleUiState::from_params(&params.dust, &params.dust_mix),
-            ModuleUiState::from_params(&params.air, &params.air_mix),
-            ModuleUiState::from_params(&params.wobble, &params.wobble_mix),
-            ModuleUiState::from_params(&params.noise, &params.noise_mix),
-            ModuleUiState::from_params(&params.bloom, &params.bloom_mix),
+            ModuleUiState::from_params(&params.warmth, &params.warmth_mix, &params.warmth_bypass),
+            ModuleUiState::from_params(&params.dust, &params.dust_mix, &params.dust_bypass),
+            ModuleUiState::from_params(&params.air, &params.air_mix, &params.air_bypass),
+            ModuleUiState::from_params(&params.wobble, &params.wobble_mix, &params.wobble_bypass),
+            ModuleUiState::from_params(&params.noise, &params.noise_mix, &params.noise_bypass),
+            ModuleUiState::from_params(&params.bloom, &params.bloom_mix, &params.bloom_bypass),
         ];
         let out_knob = KnobState::new(params.out_gain.modulated_normalized_value());
         let lock_out = params.is_lock_out();
         let last_preset_idx = find_matching_preset(&params.to_dsp_params(), lock_out);
         let (user_presets, skipped_user_presets) = load_user_presets();
+        let scale = params.get_ui_scale();
+        let save_btn_alpha = if last_preset_idx == Some(0) { 0.0 } else { 1.0 };
 
         Self {
             params,
@@ -123,11 +134,14 @@ impl SummertimeEditor {
             last_preset_idx,
             last_user_preset_name: None,
             preset_dropdown_open: false,
+            pending_delete_user_preset: None,
             user_presets,
             skipped_user_presets,
             user_presets_dirty: Arc::new(AtomicBool::new(false)),
-            resize_pending_since: None,
-            pending_logical_w: WINDOW_SIZE.width,
+            current_zoom: scale,
+            target_zoom: scale,
+            save_btn_alpha,
+            help_hover_t: 0.0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             gesture_start_snapshot: None,
@@ -154,7 +168,10 @@ impl NiceEguiApp for SummertimeEditor {
         frame: &mut nice_plug_egui::Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
         install_theme(&egui_ctx);
-        egui_ctx.set_zoom_factor(self.params.get_ui_scale());
+        let scale = self.params.get_ui_scale();
+        self.current_zoom = scale;
+        self.target_zoom = scale;
+        egui_ctx.set_zoom_factor(scale);
         frame.set_clear_color(BG_PAPER_RGBA);
         let (user_presets, skipped_user_presets) = load_user_presets();
         self.user_presets = user_presets;
@@ -168,48 +185,27 @@ impl NiceEguiApp for SummertimeEditor {
     }
 
     fn resized(&mut self, size: nice_plug_egui::baseview::WindowSize) {
-        self.resize_pending_since = Some(Instant::now());
-        self.pending_logical_w = size.logical.width as f32;
+        let scale_w = size.logical.width as f32 / WINDOW_SIZE.width;
+        let scale_h = size.logical.height as f32 / WINDOW_SIZE.height;
+        let scale = scale_w.min(scale_h).clamp(0.75, 1.5);
+        self.target_zoom = scale;
+        self.params.set_ui_scale(snap_ui_scale(scale));
     }
 
     fn editor_closed(&mut self) {
         self.open_state = None;
         self.preset_dropdown_open = false;
-        self.resize_pending_since = None;
+        self.pending_delete_user_preset = None;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut nice_plug_egui::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
         let Some(state) = self.open_state.as_mut() else {
             return;
         };
 
-        if let Some(pending_since) = self.resize_pending_since {
-            let pointer_down = ui.input(|i| i.pointer.any_down());
-            if pending_since.elapsed() >= RESIZE_SETTLE_DELAY && !pointer_down {
-                let snapped = snap_ui_scale(self.pending_logical_w / WINDOW_SIZE.width);
-                self.params.set_ui_scale(snapped);
-                let target_w = f64::from(WINDOW_SIZE.width * snapped);
-                let target_h = f64::from(WINDOW_SIZE.height * snapped);
-                let logical = LogicalSize::new(target_w, target_h);
-                let scale_factor = frame.baseview_window().scale_factor();
-                let _ = frame
-                    .baseview_window()
-                    .resize(nice_plug_egui::baseview::WindowSize {
-                        logical,
-                        physical: nice_plug::editor::dpi::PhysicalSize::new(
-                            (target_w * scale_factor).round() as u32,
-                            (target_h * scale_factor).round() as u32,
-                        ),
-                        scale_factor,
-                    });
-                ui.ctx().set_zoom_factor(snapped);
-                self.resize_pending_since = None;
-            } else {
-                ui.painter()
-                    .rect_filled(ui.ctx().content_rect(), 0.0, BG_PAPER);
-                ui.ctx().request_repaint_after(RESIZE_SETTLE_DELAY);
-                return;
-            }
+        if (self.current_zoom - self.target_zoom).abs() > 1e-4 {
+            ui.ctx().set_zoom_factor(self.target_zoom);
+            self.current_zoom = self.target_zoom;
         }
 
         if self.user_presets_dirty.swap(false, Ordering::AcqRel) {
@@ -288,11 +284,25 @@ impl NiceEguiApp for SummertimeEditor {
                     &mut self.last_user_preset_name,
                     lock_out,
                 );
+                let save_target = if preset_display.exact_match == Some(0) {
+                    0.0
+                } else {
+                    1.0
+                };
+                self.save_btn_alpha +=
+                    (save_target - self.save_btn_alpha) * (1.0 - (-dt * 12.0).exp());
+                if (self.save_btn_alpha - save_target).abs() > 1e-3 {
+                    animating = true;
+                } else {
+                    self.save_btn_alpha = save_target;
+                }
+
                 let (preset_rect, header_action) = draw_header(
                     ui,
                     self.out_meter,
                     preset_display.label.as_ref(),
                     self.preset_dropdown_open,
+                    self.save_btn_alpha,
                 );
 
                 let mut toggled_dropdown = false;
@@ -356,11 +366,9 @@ impl NiceEguiApp for SummertimeEditor {
                             }
                         }
                         DropdownAction::DeleteUser(idx) => {
-                            if let Some(up) = self.user_presets.get(idx) {
-                                let _ = delete_user_preset(&up.path);
-                                let (presets, skipped) = load_user_presets();
-                                self.user_presets = presets;
-                                self.skipped_user_presets = skipped;
+                            if idx < self.user_presets.len() {
+                                self.pending_delete_user_preset = Some(idx);
+                                self.preset_dropdown_open = false;
                             }
                         }
                         DropdownAction::OpenFolder => {
@@ -403,6 +411,22 @@ impl NiceEguiApp for SummertimeEditor {
                 any_module_active |= hero_module_active;
                 discrete_changed |= hero_discrete;
 
+                if let Some(del_idx) = self.pending_delete_user_preset {
+                    if let Some(up) = self.user_presets.get(del_idx) {
+                        if let Some(confirmed) = draw_delete_confirm_modal(ui, &up.name) {
+                            if confirmed {
+                                let _ = delete_user_preset(&up.path);
+                                let (presets, skipped) = load_user_presets();
+                                self.user_presets = presets;
+                                self.skipped_user_presets = skipped;
+                            }
+                            self.pending_delete_user_preset = None;
+                        }
+                    } else {
+                        self.pending_delete_user_preset = None;
+                    }
+                }
+
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.add_space(9.0);
@@ -411,11 +435,15 @@ impl NiceEguiApp for SummertimeEditor {
                         &self.params.out_gain,
                         &mut self.out_knob,
                         lock_out,
+                        &mut self.help_hover_t,
                         &setter,
                         dt,
                     );
                     if toggled_lock {
                         self.params.set_lock_out(!lock_out);
+                    }
+                    if self.help_hover_t > 0.01 && self.help_hover_t < 0.99 {
+                        animating = true;
                     }
                     interacting |= out_knob_state.interacting;
                     animating |= out_knob_state.animating;
@@ -495,6 +523,7 @@ fn draw_header(
     out_meter: f32,
     preset_label: &str,
     dropdown_open: bool,
+    save_btn_alpha: f32,
 ) -> (egui::Rect, HeaderAction) {
     let (header_rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
@@ -537,11 +566,15 @@ fn draw_header(
         egui::pos2(preset_rect.right() + 18.0, preset_rect.center().y),
         egui::vec2(22.0, 22.0),
     );
-    let save_resp = ui.interact(
-        save_rect,
-        ui.make_persistent_id("preset_save_btn"),
-        egui::Sense::click(),
-    );
+    let save_resp = if save_btn_alpha > 0.01 {
+        Some(ui.interact(
+            save_rect,
+            ui.make_persistent_id("preset_save_btn"),
+            egui::Sense::click(),
+        ))
+    } else {
+        None
+    };
 
     let action = if left_resp.clicked() {
         HeaderAction::PrevPreset
@@ -549,7 +582,7 @@ fn draw_header(
         HeaderAction::NextPreset
     } else if center_resp.clicked() {
         HeaderAction::ToggleDropdown
-    } else if save_resp.clicked() {
+    } else if save_resp.as_ref().is_some_and(egui::Response::clicked) {
         HeaderAction::SavePreset
     } else {
         HeaderAction::None
@@ -636,10 +669,11 @@ fn draw_header(
     draw_vector_arrow(painter, left_arrow_center, -1.0, left_stroke);
 
     let text_center_x = (left_rect.right() + right_rect.left()) * 0.5;
+    let display_label = truncate_middle(preset_label, PRESET_PILL_MAX_CHARS);
     painter.text(
         egui::pos2(text_center_x, preset_rect.center().y),
         egui::Align2::CENTER_CENTER,
-        preset_label,
+        &display_label,
         egui::FontId::proportional(11.5),
         INK_PRIMARY,
     );
@@ -647,18 +681,22 @@ fn draw_header(
     let right_arrow_center = egui::pos2(preset_rect.right() - 14.0, preset_rect.center().y);
     draw_vector_arrow(painter, right_arrow_center, 1.0, right_stroke);
 
-    if save_resp.hovered() {
-        painter.rect_filled(save_rect, egui::CornerRadius::same(5), BG_CARD);
+    if save_btn_alpha > 0.01 {
+        let hovered = save_resp.as_ref().is_some_and(egui::Response::hovered);
+        if hovered {
+            painter.rect_filled(
+                save_rect,
+                egui::CornerRadius::same(5),
+                BG_CARD.gamma_multiply(save_btn_alpha),
+            );
+        }
+        let icon_color = if hovered { INK_PRIMARY } else { INK_SECONDARY };
+        draw_floppy_icon(
+            painter,
+            save_rect.center(),
+            icon_color.gamma_multiply(save_btn_alpha),
+        );
     }
-    draw_floppy_icon(
-        painter,
-        save_rect.center(),
-        if save_resp.hovered() {
-            INK_PRIMARY
-        } else {
-            INK_SECONDARY
-        },
-    );
 
     let meter_width = 84.0;
     let meter_height = 6.0;
@@ -741,6 +779,7 @@ fn draw_preset_dropdown(
                     egui::ScrollArea::vertical()
                         .max_height(260.0)
                         .show(ui, |ui| {
+                            ui.set_width(row_width);
                             for (cat_idx, &category) in PRESET_CATEGORY_ORDER.iter().enumerate() {
                                 if cat_idx > 0 {
                                     ui.add_space(2.0);
@@ -860,7 +899,7 @@ fn draw_preset_dropdown(
                                 ui.painter().text(
                                     egui::pos2(row_rect.left() + 8.0, row_rect.center().y),
                                     egui::Align2::LEFT_CENTER,
-                                    &up.name,
+                                    truncate_middle(&up.name, PRESET_ROW_MAX_CHARS),
                                     egui::FontId::proportional(11.5),
                                     INK_PRIMARY,
                                 );
@@ -1152,14 +1191,22 @@ where
         .unwrap_or(0);
     let module_bypassed = bypass_param.value();
     let dimmed = bypassed || module_bypassed;
+    let target_bypass = if dimmed { 1.0 } else { 0.0 };
+    state.bypass_t += (target_bypass - state.bypass_t) * (1.0 - (-dt * 12.0).exp());
+    if (state.bypass_t - target_bypass).abs() > 1e-3 {
+        animating = true;
+    } else {
+        state.bypass_t = target_bypass;
+    }
     let module_active = !dimmed
         && macro_param.modulated_normalized_value() > METER_SILENCE_THRESHOLD
         && mix_param.modulated_normalized_value() > METER_SILENCE_THRESHOLD;
-    let effective_accent = if dimmed {
-        (accent.0.gamma_multiply(0.35), accent.1.gamma_multiply(0.35))
-    } else {
-        accent
-    };
+    let dim_factor = 1.0 - 0.65 * state.bypass_t;
+    let effective_accent = (
+        accent.0.gamma_multiply(dim_factor),
+        accent.1.gamma_multiply(dim_factor),
+    );
+    let controls_enabled = !dimmed;
 
     ui.vertical_centered(|ui| {
         let (title_rect, title_resp) =
@@ -1170,12 +1217,10 @@ where
             setter.end_set_parameter(bypass_param);
             discrete_changed = true;
         }
-        let title_color = if module_bypassed {
-            INK_SECONDARY.gamma_multiply(0.5)
-        } else if title_resp.hovered() {
-            accent.1
+        let title_color = if title_resp.hovered() {
+            accent.1.gamma_multiply(1.0 - 0.3 * state.bypass_t)
         } else {
-            INK_PRIMARY
+            INK_PRIMARY.gamma_multiply(1.0 - 0.55 * state.bypass_t)
         };
         paint_module_title(
             ui,
@@ -1225,6 +1270,7 @@ where
             dt,
             effective_accent.0,
             effective_accent.1,
+            controls_enabled,
         );
         interacting |= macro_out.interacting;
         animating |= macro_out.animating;
@@ -1236,6 +1282,7 @@ where
             mode_param,
             modes,
             effective_accent,
+            controls_enabled,
             setter,
         ) {
             discrete_changed = true;
@@ -1252,17 +1299,18 @@ where
             dt,
             effective_accent.0,
             effective_accent.1,
+            controls_enabled,
         );
         interacting |= mix_out.interacting;
         animating |= mix_out.animating;
 
         ui.add_space(3.0);
         ui.add(
-            egui::Label::new(egui::RichText::new("mix").size(10.5).color(if dimmed {
-                INK_SECONDARY.gamma_multiply(0.5)
-            } else {
-                INK_SECONDARY
-            }))
+            egui::Label::new(
+                egui::RichText::new("mix")
+                    .size(10.5)
+                    .color(INK_SECONDARY.gamma_multiply(1.0 - 0.5 * state.bypass_t)),
+            )
             .selectable(false),
         );
     });
@@ -1294,6 +1342,7 @@ fn draw_mode_segmented<M>(
     mode_param: &EnumParam<M>,
     modes: &[(M, &str)],
     accent: (egui::Color32, egui::Color32),
+    enabled: bool,
     setter: &ParamSetter<'_>,
 ) -> bool
 where
@@ -1339,12 +1388,17 @@ where
         let seg_rect =
             egui::Rect::from_min_size(egui::pos2(seg_x, seg_y), egui::vec2(seg_w, seg_h));
         let hit_rect = seg_rect.expand2(egui::vec2(2.0, 4.0));
-        let resp = ui.interact(hit_rect, id.with(idx), egui::Sense::click());
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let resp = ui.interact(hit_rect, id.with(idx), sense);
 
-        if resp.hovered() {
+        if enabled && resp.hovered() {
             hovered_idx = Some(idx);
         }
-        if resp.clicked() {
+        if enabled && resp.clicked() {
             clicked_idx = Some(idx);
         }
 
@@ -1403,6 +1457,7 @@ fn draw_footer(
     out_param: &FloatParam,
     out_knob: &mut KnobState,
     lock_out: bool,
+    help_hover_t: &mut f32,
     setter: &ParamSetter<'_>,
     dt: f32,
 ) -> (KnobOutput, bool) {
@@ -1432,52 +1487,49 @@ fn draw_footer(
                 dt,
                 ACCENT_WARMTH.0,
                 ACCENT_AIR.1,
+                true,
             );
 
             ui.add_space(6.0);
             let readout = out_param.to_string().to_lowercase();
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(readout)
-                        .family(egui::FontFamily::Monospace)
-                        .size(11.5)
-                        .color(INK_SECONDARY),
-                )
-                .selectable(false),
+            let (readout_rect, _) =
+                ui.allocate_exact_size(egui::vec2(52.0, 18.0), egui::Sense::hover());
+            ui.painter().text(
+                readout_rect.left_center(),
+                egui::Align2::LEFT_CENTER,
+                readout,
+                egui::FontId::monospace(11.5),
+                INK_SECONDARY,
             );
 
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             let (lock_rect, lock_resp) =
-                ui.allocate_exact_size(egui::vec2(54.0, 18.0), egui::Sense::click());
-            let lock_fill = if lock_out {
-                ACCENT_WARMTH.0.gamma_multiply(0.35)
+                ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+            if lock_resp.hovered() || lock_out {
+                ui.painter().rect_filled(
+                    lock_rect,
+                    egui::CornerRadius::same(5),
+                    if lock_out {
+                        ACCENT_WARMTH.0.gamma_multiply(0.25)
+                    } else {
+                        BG_CARD
+                    },
+                );
+            }
+            let lock_color = if lock_out {
+                ACCENT_WARMTH.1
             } else if lock_resp.hovered() {
-                TRACK_BG
+                INK_PRIMARY
             } else {
-                BG_CARD
+                INK_SECONDARY
             };
-            let lock_border = if lock_out { ACCENT_WARMTH.1 } else { TRACK_BG };
-            ui.painter()
-                .rect_filled(lock_rect, egui::CornerRadius::same(9), lock_fill);
-            ui.painter().rect_stroke(
-                lock_rect,
-                egui::CornerRadius::same(9),
-                egui::Stroke::new(1.0, lock_border),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().text(
-                lock_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "lock out",
-                egui::FontId::proportional(10.0),
-                if lock_out { INK_PRIMARY } else { INK_SECONDARY },
-            );
+            draw_lock_icon(ui.painter(), lock_rect.center(), lock_out, lock_color);
             if lock_resp.clicked() {
                 toggled_lock = true;
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                draw_help_button(ui);
+                draw_help_button(ui, help_hover_t, dt);
             });
         },
     );
@@ -1485,38 +1537,80 @@ fn draw_footer(
     (out_result, toggled_lock)
 }
 
-fn draw_help_button(ui: &mut egui::Ui) {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-    let fill = if resp.hovered() { TRACK_BG } else { BG_CARD };
-    let border = if resp.hovered() {
-        INK_PRIMARY
-    } else {
-        INK_SECONDARY.gamma_multiply(0.55)
-    };
-
-    let painter = ui.painter();
-    painter.circle_filled(rect.center(), 9.5, fill);
-    painter.circle_stroke(rect.center(), 9.5, egui::Stroke::new(1.0, border));
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "?",
-        egui::FontId::proportional(11.0),
-        INK_PRIMARY,
+fn draw_lock_icon(painter: &egui::Painter, center: egui::Pos2, locked: bool, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.15, color);
+    let body = egui::Rect::from_center_size(center + egui::vec2(0.0, 2.0), egui::vec2(9.0, 7.0));
+    painter.rect_stroke(
+        body,
+        egui::CornerRadius::same(1),
+        stroke,
+        egui::StrokeKind::Inside,
     );
+    if locked {
+        painter.rect_filled(
+            body.shrink(1.5),
+            egui::CornerRadius::ZERO,
+            color.gamma_multiply(0.3),
+        );
+    }
+    let shackle_offset = if locked { 0.0 } else { -1.5 };
+    let left_x = center.x - 2.4;
+    let right_x = center.x + 2.4;
+    let top_y = body.top() - 3.6 + shackle_offset;
+    let bot_y = body.top() + if locked { 0.0 } else { shackle_offset };
+    painter.line_segment(
+        [egui::pos2(left_x, body.top()), egui::pos2(left_x, top_y)],
+        stroke,
+    );
+    painter.line_segment(
+        [egui::pos2(left_x, top_y), egui::pos2(right_x, top_y)],
+        stroke,
+    );
+    painter.line_segment(
+        [egui::pos2(right_x, top_y), egui::pos2(right_x, bot_y)],
+        stroke,
+    );
+}
 
-    if resp.hovered() {
-        let card_pos = egui::pos2(rect.right() - 188.0, rect.top() - 108.0);
+fn draw_help_button(ui: &mut egui::Ui, help_hover_t: &mut f32, dt: f32) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+    let target = if resp.hovered() { 1.0 } else { 0.0 };
+    *help_hover_t += (target - *help_hover_t) * (1.0 - (-dt * 14.0).exp());
+    if (*help_hover_t - target).abs() <= 1e-3 {
+        *help_hover_t = target;
+    }
+
+    let icon_alpha = 1.0 - *help_hover_t;
+    if icon_alpha > 0.01 {
+        let painter = ui.painter();
+        painter.circle_filled(rect.center(), 9.5, BG_CARD.gamma_multiply(icon_alpha));
+        painter.circle_stroke(
+            rect.center(),
+            9.5,
+            egui::Stroke::new(1.0, INK_SECONDARY.gamma_multiply(0.55 * icon_alpha)),
+        );
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "?",
+            egui::FontId::proportional(11.0),
+            INK_PRIMARY.gamma_multiply(icon_alpha),
+        );
+    }
+
+    let card_alpha = *help_hover_t;
+    if card_alpha > 0.01 {
+        let card_pos = egui::pos2(rect.right() - 188.0, rect.top() - 126.0);
         let card_frame = egui::Frame::NONE
-            .fill(BG_PAPER)
-            .stroke(egui::Stroke::new(1.0, TRACK_BG))
+            .fill(BG_PAPER.gamma_multiply(card_alpha))
+            .stroke(egui::Stroke::new(1.0, TRACK_BG.gamma_multiply(card_alpha)))
             .corner_radius(egui::CornerRadius::same(8))
             .inner_margin(egui::Margin::same(10))
             .shadow(egui::Shadow {
                 offset: [0, 2],
                 blur: 8,
                 spread: 0,
-                color: egui::Color32::from_black_alpha(18),
+                color: egui::Color32::from_black_alpha((18.0 * card_alpha) as u8),
             });
 
         egui::Area::new(ui.make_persistent_id("help_card_area"))
@@ -1536,19 +1630,22 @@ fn draw_help_button(ui: &mut egui::Ui) {
                                 ("double-click", "reset"),
                                 ("scroll", "nudge"),
                                 ("click dot", "mode"),
+                                ("click name", "disable"),
                             ] {
                                 ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(gesture)
                                             .family(egui::FontFamily::Monospace)
                                             .size(10.5)
-                                            .color(INK_PRIMARY),
+                                            .color(INK_PRIMARY.gamma_multiply(card_alpha)),
                                     )
                                     .selectable(false),
                                 );
                                 ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(action).size(10.5).color(INK_SECONDARY),
+                                        egui::RichText::new(action)
+                                            .size(10.5)
+                                            .color(INK_SECONDARY.gamma_multiply(card_alpha)),
                                     )
                                     .selectable(false),
                                 );
@@ -1558,6 +1655,119 @@ fn draw_help_button(ui: &mut egui::Ui) {
                 });
             });
     }
+}
+
+fn draw_delete_confirm_modal(ui: &mut egui::Ui, preset_name: &str) -> Option<bool> {
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return Some(false);
+    }
+
+    let content_rect = ui.ctx().content_rect();
+    ui.painter().rect_filled(
+        content_rect,
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(
+            INK_PRIMARY.r(),
+            INK_PRIMARY.g(),
+            INK_PRIMARY.b(),
+            45,
+        ),
+    );
+
+    let card_size = egui::vec2(236.0, 86.0);
+    let card_pos = content_rect.center() - card_size * 0.5;
+    let modal_frame = egui::Frame::NONE
+        .fill(BG_PAPER)
+        .stroke(egui::Stroke::new(1.0, TRACK_BG))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .shadow(egui::Shadow {
+            offset: [0, 4],
+            blur: 14,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(32),
+        });
+
+    let area_resp = egui::Area::new(ui.make_persistent_id("delete_preset_confirm_modal"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(card_pos)
+        .show(ui.ctx(), |ui| {
+            modal_frame
+                .show(ui, |ui| {
+                    ui.set_width(card_size.x - 28.0);
+                    let mut decision = None;
+                    let short = truncate_middle(preset_name, 18);
+                    ui.vertical_centered(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("delete \"{short}\"?"))
+                                    .size(12.0)
+                                    .color(INK_PRIMARY),
+                            )
+                            .selectable(false),
+                        );
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(18.0);
+                            if draw_modal_pill_btn(ui, "cancel", false) {
+                                decision = Some(false);
+                            }
+                            ui.add_space(12.0);
+                            if draw_modal_pill_btn(ui, "delete", true) {
+                                decision = Some(true);
+                            }
+                        });
+                    });
+                    decision
+                })
+                .inner
+        });
+
+    area_resp.inner
+}
+
+fn draw_modal_pill_btn(ui: &mut egui::Ui, label: &str, danger: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(76.0, 22.0), egui::Sense::click());
+    let fill = if danger {
+        if resp.hovered() {
+            PEACH_CLIP
+        } else {
+            PEACH_CLIP.gamma_multiply(0.8)
+        }
+    } else if resp.hovered() {
+        TRACK_BG
+    } else {
+        BG_CARD
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(11), fill);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(11),
+        egui::Stroke::new(1.0, TRACK_BG),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(11.0),
+        INK_PRIMARY,
+    );
+    resp.clicked()
+}
+
+fn truncate_middle(s: &str, max_chars: usize) -> String {
+    let total = s.chars().count();
+    if total <= max_chars || max_chars < 5 {
+        return s.to_owned();
+    }
+    let keep = max_chars - 3;
+    let head = keep / 2 + keep % 2;
+    let tail = keep / 2;
+    let start: String = s.chars().take(head).collect();
+    let end: String = s.chars().skip(total - tail).collect();
+    format!("{start}...{end}")
 }
 
 struct PresetDisplay {
