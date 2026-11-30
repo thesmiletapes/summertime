@@ -186,6 +186,12 @@ impl NiceEguiApp for SummertimeEditor {
         Ok(())
     }
 
+    fn resized(&mut self, size: nice_plug_egui::baseview::WindowSize) {
+        let scale_w = size.logical.width as f32 / WINDOW_SIZE.width;
+        let scale_h = size.logical.height as f32 / WINDOW_SIZE.height;
+        self.target_zoom = scale_w.min(scale_h).clamp(1.0, 1.5);
+    }
+
     fn editor_closed(&mut self) {
         self.open_state = None;
         self.preset_dropdown_open = false;
@@ -456,14 +462,11 @@ impl NiceEguiApp for SummertimeEditor {
                 if requested_next_size {
                     let next = next_ui_scale(self.current_zoom);
                     self.params.set_ui_scale(next);
-                    self.target_zoom = next;
-                    self.current_zoom = next;
-                    ui.ctx().set_zoom_factor(next);
+                    let ratio = next / self.current_zoom.max(0.5);
                     ui.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                        WINDOW_SIZE.width,
-                        WINDOW_SIZE.height,
+                        WINDOW_SIZE.width * ratio,
+                        WINDOW_SIZE.height * ratio,
                     )));
-                    animating = true;
                 }
             });
 
