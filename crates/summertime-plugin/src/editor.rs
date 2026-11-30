@@ -192,7 +192,7 @@ impl NiceEguiApp for SummertimeEditor {
         self.pending_delete_user_preset = None;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut nice_plug_egui::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
         let Some(state) = self.open_state.as_mut() else {
             return;
         };
@@ -459,19 +459,10 @@ impl NiceEguiApp for SummertimeEditor {
                     self.target_zoom = next;
                     self.current_zoom = next;
                     ui.ctx().set_zoom_factor(next);
-                    let target_w = f64::from(WINDOW_SIZE.width * next);
-                    let target_h = f64::from(WINDOW_SIZE.height * next);
-                    let scale_factor = frame.baseview_window().scale_factor();
-                    let _ = frame
-                        .baseview_window()
-                        .resize(nice_plug_egui::baseview::WindowSize {
-                            logical: LogicalSize::new(target_w, target_h),
-                            physical: nice_plug::editor::dpi::PhysicalSize::new(
-                                (target_w * scale_factor).round() as u32,
-                                (target_h * scale_factor).round() as u32,
-                            ),
-                            scale_factor,
-                        });
+                    ui.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        WINDOW_SIZE.width,
+                        WINDOW_SIZE.height,
+                    )));
                     animating = true;
                 }
             });
