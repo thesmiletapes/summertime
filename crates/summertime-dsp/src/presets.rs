@@ -78,6 +78,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 1.0,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -104,6 +105,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.30,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -130,6 +132,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.20,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -156,6 +159,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.40,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -182,6 +186,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.35,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -208,6 +213,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.25,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -234,6 +240,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.35,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -260,6 +267,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 1.0,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -286,6 +294,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.15,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
     Preset {
@@ -312,6 +321,7 @@ pub const PRESETS: [Preset; 10] = [
             bloom_mix: 0.20,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         },
     },
 ];

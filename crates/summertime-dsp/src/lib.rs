@@ -81,32 +81,55 @@ pub struct SummertimeParams {
     pub out_gain_db: f32,
     /// Soft click-free internal bypass.
     pub bypass: bool,
+    /// Per-module soft bypass for `warmth`.
+    pub warmth_bypass: bool,
+    /// Per-module soft bypass for `dust`.
+    pub dust_bypass: bool,
+    /// Per-module soft bypass for `air`.
+    pub air_bypass: bool,
+    /// Per-module soft bypass for `wobble`.
+    pub wobble_bypass: bool,
+    /// Per-module soft bypass for `noise`.
+    pub noise_bypass: bool,
+    /// Per-module soft bypass for `bloom`.
+    pub bloom_bypass: bool,
+}
+
+impl SummertimeParams {
+    /// Default clean `SummertimeParams` constant for `const` contexts.
+    pub const DEFAULT: Self = Self {
+        warmth: 0.0,
+        warmth_mode: WarmthMode::Tape,
+        warmth_mix: 1.0,
+        dust: 0.0,
+        dust_mode: DustMode::Mpc,
+        dust_mix: 1.0,
+        air: 0.0,
+        air_mode: AirMode::Fresh,
+        air_mix: 1.0,
+        wobble: 0.0,
+        wobble_mode: WobbleMode::Tape,
+        wobble_mix: 1.0,
+        noise: 0.0,
+        noise_mode: NoiseMode::Tape,
+        noise_mix: 1.0,
+        bloom: 0.0,
+        bloom_mode: BloomMode::Room,
+        bloom_mix: 1.0,
+        out_gain_db: 0.0,
+        bypass: false,
+        warmth_bypass: false,
+        dust_bypass: false,
+        air_bypass: false,
+        wobble_bypass: false,
+        noise_bypass: false,
+        bloom_bypass: false,
+    };
 }
 
 impl Default for SummertimeParams {
     fn default() -> Self {
-        Self {
-            warmth: 0.0,
-            warmth_mode: WarmthMode::Tape,
-            warmth_mix: 1.0,
-            dust: 0.0,
-            dust_mode: DustMode::Mpc,
-            dust_mix: 1.0,
-            air: 0.0,
-            air_mode: AirMode::Fresh,
-            air_mix: 1.0,
-            wobble: 0.0,
-            wobble_mode: WobbleMode::Tape,
-            wobble_mix: 1.0,
-            noise: 0.0,
-            noise_mode: NoiseMode::Tape,
-            noise_mix: 1.0,
-            bloom: 0.0,
-            bloom_mode: BloomMode::Room,
-            bloom_mix: 1.0,
-            out_gain_db: 0.0,
-            bypass: false,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -176,17 +199,41 @@ impl ParamSmoothers {
 
     fn set_targets(&mut self, p: &SummertimeParams) {
         self.warmth.set_target(p.warmth.clamp(0.0, 1.0));
-        self.warmth_mix.set_target(p.warmth_mix.clamp(0.0, 1.0));
+        self.warmth_mix.set_target(if p.warmth_bypass {
+            0.0
+        } else {
+            p.warmth_mix.clamp(0.0, 1.0)
+        });
         self.dust.set_target(p.dust.clamp(0.0, 1.0));
-        self.dust_mix.set_target(p.dust_mix.clamp(0.0, 1.0));
+        self.dust_mix.set_target(if p.dust_bypass {
+            0.0
+        } else {
+            p.dust_mix.clamp(0.0, 1.0)
+        });
         self.air.set_target(p.air.clamp(0.0, 1.0));
-        self.air_mix.set_target(p.air_mix.clamp(0.0, 1.0));
+        self.air_mix.set_target(if p.air_bypass {
+            0.0
+        } else {
+            p.air_mix.clamp(0.0, 1.0)
+        });
         self.wobble.set_target(p.wobble.clamp(0.0, 1.0));
-        self.wobble_mix.set_target(p.wobble_mix.clamp(0.0, 1.0));
+        self.wobble_mix.set_target(if p.wobble_bypass {
+            0.0
+        } else {
+            p.wobble_mix.clamp(0.0, 1.0)
+        });
         self.noise.set_target(p.noise.clamp(0.0, 1.0));
-        self.noise_mix.set_target(p.noise_mix.clamp(0.0, 1.0));
+        self.noise_mix.set_target(if p.noise_bypass {
+            0.0
+        } else {
+            p.noise_mix.clamp(0.0, 1.0)
+        });
         self.bloom.set_target(p.bloom.clamp(0.0, 1.0));
-        self.bloom_mix.set_target(p.bloom_mix.clamp(0.0, 1.0));
+        self.bloom_mix.set_target(if p.bloom_bypass {
+            0.0
+        } else {
+            p.bloom_mix.clamp(0.0, 1.0)
+        });
         self.out_gain_db
             .set_target(p.out_gain_db.clamp(-18.0, 12.0));
         self.bypass_wet.set_target(if p.bypass { 0.0 } else { 1.0 });
@@ -211,17 +258,41 @@ impl ParamSmoothers {
 
     fn snap(&mut self, p: &SummertimeParams) {
         self.warmth.reset(p.warmth.clamp(0.0, 1.0));
-        self.warmth_mix.reset(p.warmth_mix.clamp(0.0, 1.0));
+        self.warmth_mix.reset(if p.warmth_bypass {
+            0.0
+        } else {
+            p.warmth_mix.clamp(0.0, 1.0)
+        });
         self.dust.reset(p.dust.clamp(0.0, 1.0));
-        self.dust_mix.reset(p.dust_mix.clamp(0.0, 1.0));
+        self.dust_mix.reset(if p.dust_bypass {
+            0.0
+        } else {
+            p.dust_mix.clamp(0.0, 1.0)
+        });
         self.air.reset(p.air.clamp(0.0, 1.0));
-        self.air_mix.reset(p.air_mix.clamp(0.0, 1.0));
+        self.air_mix.reset(if p.air_bypass {
+            0.0
+        } else {
+            p.air_mix.clamp(0.0, 1.0)
+        });
         self.wobble.reset(p.wobble.clamp(0.0, 1.0));
-        self.wobble_mix.reset(p.wobble_mix.clamp(0.0, 1.0));
+        self.wobble_mix.reset(if p.wobble_bypass {
+            0.0
+        } else {
+            p.wobble_mix.clamp(0.0, 1.0)
+        });
         self.noise.reset(p.noise.clamp(0.0, 1.0));
-        self.noise_mix.reset(p.noise_mix.clamp(0.0, 1.0));
+        self.noise_mix.reset(if p.noise_bypass {
+            0.0
+        } else {
+            p.noise_mix.clamp(0.0, 1.0)
+        });
         self.bloom.reset(p.bloom.clamp(0.0, 1.0));
-        self.bloom_mix.reset(p.bloom_mix.clamp(0.0, 1.0));
+        self.bloom_mix.reset(if p.bloom_bypass {
+            0.0
+        } else {
+            p.bloom_mix.clamp(0.0, 1.0)
+        });
         self.out_gain_db.reset(p.out_gain_db.clamp(-18.0, 12.0));
         self.bypass_wet.reset(if p.bypass { 0.0 } else { 1.0 });
     }

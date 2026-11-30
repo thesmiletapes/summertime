@@ -195,6 +195,7 @@ fn dsp_02_extreme_inputs_no_nan_inf_bounded_output() {
             bloom_mix: 1.0,
             out_gain_db: 12.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         };
         dsp.snap_params(&params);
 
@@ -1038,6 +1039,7 @@ fn v2_s1_tc_01_mono_all_modules_and_bypass_pdc() {
             bloom_mix: 0.8,
             out_gain_db: 0.0,
             bypass: false,
+            ..SummertimeParams::DEFAULT
         };
         dsp.snap_params(&params);
 
@@ -1180,4 +1182,61 @@ fn v2_s1_tc_03_mono_to_stereo_preserves_width() {
             "expected L == R without stereo FX at {i}: l={l}, r={r}"
         );
     }
+}
+
+#[test]
+fn v2_s2_module_bypass_crossfade_is_click_free() {
+    let sr = 48_000.0;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, 64);
+
+    let mut params = SummertimeParams {
+        warmth: 0.85,
+        dust: 0.7,
+        air: 0.65,
+        wobble: 0.5,
+        noise: 0.6,
+        bloom: 0.75,
+        ..SummertimeParams::default()
+    };
+    dsp.snap_params(&params);
+
+    let mut l = [0.0_f32; 64];
+    let mut r = [0.0_f32; 64];
+    let mut prev_l = 0.0_f32;
+    let mut max_delta = 0.0_f32;
+
+    for blk in 0..40 {
+        for i in 0..64 {
+            let t = (blk * 64 + i) as f32 / sr;
+            let s = 0.25 * (TAU * 220.0 * t).sin();
+            l[i] = s;
+            r[i] = s;
+        }
+        if blk == 10 {
+            params.warmth_bypass = true;
+            params.dust_bypass = true;
+            params.air_bypass = true;
+            params.wobble_bypass = true;
+            params.noise_bypass = true;
+            params.bloom_bypass = true;
+        } else if blk == 25 {
+            params.warmth_bypass = false;
+            params.dust_bypass = false;
+            params.air_bypass = false;
+            params.wobble_bypass = false;
+            params.noise_bypass = false;
+            params.bloom_bypass = false;
+        }
+        dsp.process(&mut l, &mut r, &params);
+        for &sample in &l {
+            assert!(sample.is_finite() && !sample.is_subnormal());
+            max_delta = max_delta.max((sample - prev_l).abs());
+            prev_l = sample;
+        }
+    }
+    assert!(
+        max_delta < 0.08,
+        "module bypass crossfade produced click: max_delta={max_delta}"
+    );
 }
