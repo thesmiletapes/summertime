@@ -15,3 +15,7 @@ dist/
 .DS_Store
 Thumbs.db
 node_modules/
+
+# Internal planning docs
+docs/slices/
+docs/ROADMAP.md
