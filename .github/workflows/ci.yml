@@ -137,3 +137,163 @@ jobs:
       - name: Validate VST3 bundle
         shell: pwsh
         run: .\vst3sdk-validator\validator.exe -e target/bundled/summertime.vst3
+
+  macos-bundle-validate:
+    name: Bundle and Validate Universal VST3/CLAP (macOS)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Apple targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Bundle Universal VST3 and CLAP
+        run: cargo xtask universal-macos
+
+      - name: Verify Universal Mach-O binaries
+        run: |
+          file target/universal-macos/summertime.vst3/Contents/MacOS/summertime
+          file target/universal-macos/summertime.clap/Contents/MacOS/summertime
+          file target/universal-macos/summertime.vst3/Contents/MacOS/summertime | grep -q "universal binary"
+          file target/universal-macos/summertime.clap/Contents/MacOS/summertime | grep -q "universal binary"
+
+      - name: Cache clap-validator
+        id: cache-clap-validator
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/clap-validator
+          key: ${{ runner.os }}-clap-validator-0.4.1
+
+      - name: Install clap-validator
+        if: steps.cache-clap-validator.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/free-audio/clap-validator.git --tag 0.4.1
+
+      - name: Validate CLAP bundle
+        run: clap-validator validate target/universal-macos/summertime.clap
+
+      - name: Cache Steinberg VST3 validator
+        id: cache-vst3-validator
+        uses: actions/cache@v4
+        with:
+          path: vst3sdk-validator
+          key: ${{ runner.os }}-vst3-validator-v3.8
+
+      - name: Build Steinberg VST3 validator
+        if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
+          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build vst3sdk-build --config Release --target validator
+          mkdir -p vst3sdk-validator
+          VALIDATOR_BIN=$(find vst3sdk-build/bin -name validator -type f | head -n 1)
+          cp "$VALIDATOR_BIN" vst3sdk-validator/validator
+
+      - name: Validate VST3 bundle
+        run: ./vst3sdk-validator/validator -e target/universal-macos/summertime.vst3
+
+  linux-bundle-validate:
+    name: Bundle and Validate VST3/CLAP (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio/GUI dev dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
+            libwayland-dev \
+            zstd
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Bundle VST3 and CLAP
+        run: cargo xtask bundle summertime --release
+
+      - name: Check shared library dependencies
+        run: |
+          ldd target/bundled/summertime.vst3/Contents/x86_64-linux/summertime.so
+          ldd target/bundled/summertime.clap
+          ! ldd target/bundled/summertime.vst3/Contents/x86_64-linux/summertime.so | grep -q "not found"
+          ! ldd target/bundled/summertime.clap | grep -q "not found"
+
+      - name: Cache clap-validator
+        id: cache-clap-validator
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/clap-validator
+          key: ${{ runner.os }}-clap-validator-0.4.1
+
+      - name: Install clap-validator
+        if: steps.cache-clap-validator.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/free-audio/clap-validator.git --tag 0.4.1
+
+      - name: Validate CLAP bundle
+        run: clap-validator validate target/bundled/summertime.clap
+
+      - name: Cache Steinberg VST3 validator
+        id: cache-vst3-validator
+        uses: actions/cache@v4
+        with:
+          path: vst3sdk-validator
+          key: ${{ runner.os }}-vst3-validator-v3.8
+
+      - name: Build Steinberg VST3 validator
+        if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
+          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build vst3sdk-build --config Release --target validator
+          mkdir -p vst3sdk-validator
+          VALIDATOR_BIN=$(find vst3sdk-build/bin -name validator -type f | head -n 1)
+          cp "$VALIDATOR_BIN" vst3sdk-validator/validator
+
+      - name: Validate VST3 bundle
+        run: ./vst3sdk-validator/validator -e target/bundled/summertime.vst3
+
+      - name: Test Linux packaging scripts
+        run: |
+          if [ -f packaging/linux/build-deb.sh ]; then
+            bash packaging/linux/build-deb.sh
+          fi
+          if [ -f packaging/linux/build-tar.sh ]; then
+            bash packaging/linux/build-tar.sh
+          fi
