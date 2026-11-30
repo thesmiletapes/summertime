@@ -1043,21 +1043,37 @@
   // Accessible ? popovers with hover, focus, click, Escape, outside click, and viewport clamping
   const popoverWraps = [];
   function clampPopover(popover) {
+    if (popover.hidden) return;
+    const margin = 12;
+    const vw = document.documentElement.clientWidth;
+    const maxW = Math.max(120, vw - margin * 2);
+    popover.style.maxWidth = `${maxW}px`;
     popover.style.setProperty("--popover-shift", "0px");
     popover.classList.remove("is-below");
     const rect = popover.getBoundingClientRect();
-    const vw = document.documentElement.clientWidth;
-    if (rect.top < 12) {
+    if (rect.width === 0 && rect.height === 0) return;
+    if (rect.top < margin) {
       popover.classList.add("is-below");
     }
-    let shift = 0;
-    if (rect.left < 12) {
-      shift = 12 - rect.left;
-    } else if (rect.right > vw - 12) {
-      shift = (vw - 12) - rect.right;
+    const minLeft = margin;
+    const maxLeft = Math.max(margin, vw - margin - rect.width);
+    const clampedLeft = Math.min(Math.max(rect.left, minLeft), maxLeft);
+    let shift = clampedLeft - rect.left;
+    if (shift < 0) {
+      shift = Math.max(margin - rect.left, Math.floor(shift * 10) / 10);
+    } else if (shift > 0) {
+      shift = Math.min((vw - margin) - rect.right, Math.ceil(shift * 10) / 10);
     }
     if (shift !== 0) {
-      popover.style.setProperty("--popover-shift", `${shift.toFixed(1)}px`);
+      popover.style.setProperty("--popover-shift", `${shift}px`);
+    }
+  }
+
+  function clampOpenPopovers() {
+    for (const entry of popoverWraps) {
+      if (!entry.popover.hidden) {
+        clampPopover(entry.popover);
+      }
     }
   }
 
@@ -1089,6 +1105,13 @@
       }
     };
 
+    const observer = new MutationObserver(() => {
+      if (!popover.hidden) {
+        clampPopover(popover);
+      }
+    });
+    observer.observe(popover, { attributes: true, attributeFilter: ["hidden"] });
+
     wrap.addEventListener("mouseenter", () => {
       entry.hovered = true;
       sync();
@@ -1112,17 +1135,23 @@
       const willPin = !entry.pinned;
       closeAllPopovers(willPin ? wrap : null);
       entry.pinned = willPin;
+      if (!willPin) {
+        entry.hovered = false;
+        entry.focused = false;
+      }
       sync();
     });
-  });
 
-  window.addEventListener("resize", () => {
-    for (const entry of popoverWraps) {
-      if (!entry.popover.hidden) {
-        clampPopover(entry.popover);
-      }
+    if (!popover.hidden) {
+      clampPopover(popover);
     }
   });
+
+  window.addEventListener("resize", clampOpenPopovers);
+  window.addEventListener("scroll", clampOpenPopovers, { passive: true });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(clampOpenPopovers);
+  }
 
   presetPrevBtn?.addEventListener("click", () => {
     const nextIdx = activePresetIdx < 0 ? 0 : activePresetIdx - 1;
