@@ -1052,7 +1052,7 @@ p {
 
 .section-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: var(--space-xl);
   align-items: end;
   margin-bottom: var(--space-xl);
@@ -1062,12 +1062,17 @@ p {
   font-size: var(--text-section);
   line-height: 1.08;
   letter-spacing: -0.02em;
-  max-width: 18ch;
+  max-width: none;
+  text-wrap: balance;
 }
 
 .section-head p {
   color: var(--color-ink-2);
   max-width: 52ch;
+}
+
+#chain .media-figure figcaption {
+  max-width: none;
 }
 
 .media-figure {
