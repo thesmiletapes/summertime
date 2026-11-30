@@ -4,6 +4,7 @@ pub mod telemetry;
 mod ui_anim;
 mod ui_knob;
 mod ui_theme;
+mod user_presets;
 
 use std::sync::Arc;
 
@@ -60,9 +61,11 @@ impl SummertimePlugin {
             return ProcessStatus::Normal;
         }
 
-        let bloom_active = dsp_params.bloom > MODULE_ACTIVE_THRESHOLD
+        let bloom_active = !dsp_params.bloom_bypass
+            && dsp_params.bloom > MODULE_ACTIVE_THRESHOLD
             && dsp_params.bloom_mix > MODULE_ACTIVE_THRESHOLD;
-        let wobble_active = dsp_params.wobble > MODULE_ACTIVE_THRESHOLD
+        let wobble_active = !dsp_params.wobble_bypass
+            && dsp_params.wobble > MODULE_ACTIVE_THRESHOLD
             && dsp_params.wobble_mix > MODULE_ACTIVE_THRESHOLD;
 
         if !bloom_active && !wobble_active {
@@ -129,11 +132,32 @@ impl Plugin for SummertimePlugin {
             vsync: false,
             ..Default::default()
         };
+        let scale = self.params.get_ui_scale();
+        self.editor_state = EguiEditorState::from_size(
+            nice_plug::editor::dpi::LogicalSize::new(
+                WINDOW_SIZE.width * scale,
+                WINDOW_SIZE.height * scale,
+            ),
+            scale,
+        );
+        let resize_hint = nice_plug::editor::ResizeHint {
+            can_resize: true,
+            can_resize_horizontally: true,
+            can_resize_vertically: true,
+            preserve_aspect_ratio: true,
+            aspect_ratio_width: 680,
+            aspect_ratio_height: 360,
+            size_constraints: nice_plug::editor::SizeConstraints::Logical {
+                min_size: Some(nice_plug::editor::dpi::LogicalSize::new(510.0, 270.0)),
+                max_size: Some(nice_plug::editor::dpi::LogicalSize::new(1020.0, 540.0)),
+            },
+        };
         create_egui_editor(
             self.editor_state.clone(),
             self.repaint_notifier.clone(),
             EguiNiceSettings::new()
                 .with_tile("summertime")
+                .with_resize_hint(resize_hint)
                 .with_graphics_config(GraphicsConfig {
                     gl_config,
                     ..Default::default()
@@ -231,27 +255,33 @@ mod tests {
     #[test]
     fn process_all_six_modules_zero_alloc_under_nice_plug() {
         let mut plugin = SummertimePlugin::default();
-        assert_eq!(plugin.params().param_map().len(), 20);
+        assert_eq!(plugin.params().param_map().len(), 26);
 
         let updates = [
             ("warmth", 0.8),
             ("warmth_mode", HostWarmthMode::Tape.to_index() as f32 / 2.0),
             ("warmth_mix", 0.85),
+            ("warmth_bypass", 0.0),
             ("dust", 0.7),
             ("dust_mode", HostDustMode::Mpc.to_index() as f32 / 2.0),
             ("dust_mix", 0.75),
+            ("dust_bypass", 0.0),
             ("air", 0.7),
             ("air_mode", HostAirMode::Fresh.to_index() as f32 / 2.0),
             ("air_mix", 0.8),
+            ("air_bypass", 0.0),
             ("wobble", 0.6),
             ("wobble_mode", HostWobbleMode::Tape.to_index() as f32 / 2.0),
             ("wobble_mix", 0.5),
+            ("wobble_bypass", 0.0),
             ("noise", 0.5),
             ("noise_mode", HostNoiseMode::Vinyl.to_index() as f32 / 3.0),
             ("noise_mix", 0.8),
+            ("noise_bypass", 0.0),
             ("bloom", 0.7),
             ("bloom_mode", HostBloomMode::Shimmer.to_index() as f32 / 3.0),
             ("bloom_mix", 0.75),
+            ("bloom_bypass", 0.0),
             ("out_gain", 0.6),
             ("bypass", 0.0),
         ];

@@ -12,6 +12,9 @@ crate-type = ["cdylib", "lib"]
 egui = { version = "0.37.0", default-features = false, features = ["default_fonts"] }
 nice-plug = { git = "https://codeberg.org/RustAudio/nice-plug.git", rev = "93940e8d43c13c909510db089235f3045b02b6a4", features = ["assert_process_allocs"] }
 nice-plug-egui = { git = "https://codeberg.org/RustAudio/nice-plug.git", rev = "93940e8d43c13c909510db089235f3045b02b6a4" }
+rfd = "0.15"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 summertime-dsp = { path = "../summertime-dsp" }
 
 [lints]

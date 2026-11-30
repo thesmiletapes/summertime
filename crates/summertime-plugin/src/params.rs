@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nice_plug::prelude::*;
 use summertime_dsp::{
@@ -156,6 +156,22 @@ pub struct SummertimeHostParams {
     pub out_gain: FloatParam,
     #[id = "bypass"]
     pub bypass: BoolParam,
+    #[id = "warmth_bypass"]
+    pub warmth_bypass: BoolParam,
+    #[id = "dust_bypass"]
+    pub dust_bypass: BoolParam,
+    #[id = "air_bypass"]
+    pub air_bypass: BoolParam,
+    #[id = "wobble_bypass"]
+    pub wobble_bypass: BoolParam,
+    #[id = "noise_bypass"]
+    pub noise_bypass: BoolParam,
+    #[id = "bloom_bypass"]
+    pub bloom_bypass: BoolParam,
+    #[persist = "lock_out"]
+    pub lock_out: Mutex<bool>,
+    #[persist = "ui_scale"]
+    pub ui_scale: Mutex<f32>,
 }
 
 impl Default for SummertimeHostParams {
@@ -181,6 +197,14 @@ impl Default for SummertimeHostParams {
             bloom_mix: percent_param("bloom mix", 1.0),
             out_gain: db_param("out", 0.0, -18.0, 12.0),
             bypass: BoolParam::new("bypass", false).make_bypass(),
+            warmth_bypass: BoolParam::new("warmth bypass", false),
+            dust_bypass: BoolParam::new("dust bypass", false),
+            air_bypass: BoolParam::new("air bypass", false),
+            wobble_bypass: BoolParam::new("wobble bypass", false),
+            noise_bypass: BoolParam::new("noise bypass", false),
+            bloom_bypass: BoolParam::new("bloom bypass", false),
+            lock_out: Mutex::new(false),
+            ui_scale: Mutex::new(1.0),
         }
     }
 }
@@ -210,6 +234,41 @@ impl SummertimeHostParams {
             bloom_mix: self.bloom_mix.value(),
             out_gain_db: self.out_gain.value(),
             bypass: self.bypass.value(),
+            warmth_bypass: self.warmth_bypass.value(),
+            dust_bypass: self.dust_bypass.value(),
+            air_bypass: self.air_bypass.value(),
+            wobble_bypass: self.wobble_bypass.value(),
+            noise_bypass: self.noise_bypass.value(),
+            bloom_bypass: self.bloom_bypass.value(),
+        }
+    }
+
+    /// Reads the persisted `lock_out` flag.
+    pub fn is_lock_out(&self) -> bool {
+        self.lock_out.lock().map(|g| *g).unwrap_or(false)
+    }
+
+    /// Updates the persisted `lock_out` flag.
+    pub fn set_lock_out(&self, locked: bool) {
+        if let Ok(mut g) = self.lock_out.lock() {
+            *g = locked;
+        }
+    }
+
+    /// Reads the persisted UI scale clamped to supported steps.
+    pub fn get_ui_scale(&self) -> f32 {
+        let raw = self.ui_scale.lock().map(|g| *g).unwrap_or(1.0);
+        if raw.is_finite() && (0.70..=1.60).contains(&raw) {
+            raw
+        } else {
+            1.0
+        }
+    }
+
+    /// Updates the persisted UI scale.
+    pub fn set_ui_scale(&self, scale: f32) {
+        if let Ok(mut g) = self.ui_scale.lock() {
+            *g = scale;
         }
     }
 }
@@ -271,7 +330,7 @@ mod tests {
         let params = SummertimeHostParams::default();
         let map = params.param_map();
         let ids: Vec<&str> = map.iter().map(|(id, _, _)| id.as_str()).collect();
-        assert_eq!(ids.len(), 20);
+        assert_eq!(ids.len(), 26);
         assert_eq!(
             ids,
             [
@@ -295,8 +354,49 @@ mod tests {
                 "bloom_mix",
                 "out_gain",
                 "bypass",
+                "warmth_bypass",
+                "dust_bypass",
+                "air_bypass",
+                "wobble_bypass",
+                "noise_bypass",
+                "bloom_bypass",
             ]
         );
+    }
+
+    #[test]
+    fn v2_s2_tc_01_v010_state_compat_and_bypass_defaults() {
+        let params = SummertimeHostParams::default();
+        // Simulate v0.1.0 state containing only the 20 original parameters and no persisted fields.
+        let v010_values = [
+            ("warmth", 0.65_f32),
+            ("dust", 0.40_f32),
+            ("air", 0.55_f32),
+            ("wobble", 0.30_f32),
+            ("noise", 0.25_f32),
+            ("bloom", 0.50_f32),
+        ];
+        for (id, ptr, _) in params.param_map() {
+            if let Some((_, val)) = v010_values.iter().find(|(k, _)| *k == id) {
+                // SAFETY: `params` owns `ptr` for the duration of this test.
+                unsafe {
+                    ptr._internal_set_normalized_value(*val);
+                }
+            }
+        }
+        params.deserialize_fields(&std::collections::BTreeMap::new());
+
+        let dsp = params.to_dsp_params();
+        assert!((dsp.warmth - 0.65).abs() < 1e-6);
+        assert!((dsp.dust - 0.40).abs() < 1e-6);
+        assert!(!dsp.warmth_bypass);
+        assert!(!dsp.dust_bypass);
+        assert!(!dsp.air_bypass);
+        assert!(!dsp.wobble_bypass);
+        assert!(!dsp.noise_bypass);
+        assert!(!dsp.bloom_bypass);
+        assert!(!params.is_lock_out());
+        assert_eq!(params.get_ui_scale(), 1.0);
     }
 
     #[test]
@@ -465,21 +565,27 @@ mod tests {
             ("warmth", 0.8),
             ("warmth_mode", 1.0),
             ("warmth_mix", 0.45),
+            ("warmth_bypass", 1.0),
             ("dust", 0.7),
             ("dust_mode", 0.5),
             ("dust_mix", 0.55),
+            ("dust_bypass", 0.0),
             ("air", 0.65),
             ("air_mode", 1.0),
             ("air_mix", 0.4),
+            ("air_bypass", 1.0),
             ("wobble", 0.6),
             ("wobble_mode", 0.0),
             ("wobble_mix", 0.75),
+            ("wobble_bypass", 0.0),
             ("noise", 0.5),
             ("noise_mode", 2.0 / 3.0),
             ("noise_mix", 0.35),
+            ("noise_bypass", 1.0),
             ("bloom", 0.7),
             ("bloom_mode", 1.0),
             ("bloom_mix", 0.65),
+            ("bloom_bypass", 0.0),
             ("out_gain", 0.8),
             ("bypass", 1.0),
         ];
@@ -516,5 +622,11 @@ mod tests {
         assert!((mapped.bloom_mix - 0.65).abs() < 1e-6);
         assert!((mapped.out_gain_db - 6.0).abs() < 1e-4);
         assert!(mapped.bypass);
+        assert!(mapped.warmth_bypass);
+        assert!(!mapped.dust_bypass);
+        assert!(mapped.air_bypass);
+        assert!(!mapped.wobble_bypass);
+        assert!(mapped.noise_bypass);
+        assert!(!mapped.bloom_bypass);
     }
 }
