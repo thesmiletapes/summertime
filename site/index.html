@@ -36,7 +36,13 @@
             <a class="btn-primary" href="https://github.com/thesmiletapes/summertime/releases/download/v0.1.0/summertime-v0.1.0-windows-x64.zip">Скачать для Windows</a>
             <a class="btn-secondary" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Релиз v0.1.0</a>
           </div>
-          <p class="hero-meta">Форматы VST3 и CLAP, стерео 64-bit, архив 5.2 МБ, лицензия MIT.</p>
+          <p class="hero-meta">
+            <span>Форматы VST3 и CLAP для Windows 11 x64</span>
+            <span class="info-wrap">
+              <button type="button" class="info-btn" aria-label="Технические характеристики релиза" aria-expanded="false" aria-controls="popover-hero">?</button>
+              <span class="info-popover" id="popover-hero" role="tooltip" hidden>Архив 5.2 МБ: бандлы VST3 и CLAP, стерео 64-bit, открытый код на Rust под лицензией MIT.</span>
+            </span>
+          </p>
         </div>
 
         <div class="rack-shell" id="rack" role="region" aria-label="Интерактивный макет плагина summertime">
@@ -50,10 +56,7 @@
                 </svg>
               </button>
               <button type="button" class="preset-trigger" id="preset-dropdown-btn" aria-haspopup="listbox" aria-expanded="false">
-                <span id="preset-label">default (clean)</span>
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M2.5 3.5L5 6.5L7.5 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
+                <span id="preset-label">sunlit guitar</span>
               </button>
               <button type="button" class="preset-step" id="preset-next" aria-label="Следующий пресет">
                 <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -72,7 +75,7 @@
 
           <div class="rack-modules">
             <div class="module-col module-warmth" data-module="warmth">
-              <span class="module-name">warmth</span>
+              <button type="button" class="module-name" data-module-toggle="warmth" aria-pressed="false" title="Байпас модуля warmth">warmth</button>
               <div class="knob-stage">
                 <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
                 <div class="knob-control" role="slider" tabindex="0" aria-label="warmth макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="warmth" data-default="0">
@@ -108,7 +111,7 @@
             </div>
 
             <div class="module-col module-dust" data-module="dust">
-              <span class="module-name">dust</span>
+              <button type="button" class="module-name" data-module-toggle="dust" aria-pressed="false" title="Байпас модуля dust">dust</button>
               <div class="knob-stage">
                 <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
                 <div class="knob-control" role="slider" tabindex="0" aria-label="dust макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="dust" data-default="0">
@@ -144,7 +147,7 @@
             </div>
 
             <div class="module-col module-air" data-module="air">
-              <span class="module-name">air</span>
+              <button type="button" class="module-name" data-module-toggle="air" aria-pressed="false" title="Байпас модуля air">air</button>
               <div class="knob-stage">
                 <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
                 <div class="knob-control" role="slider" tabindex="0" aria-label="air макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="air" data-default="0">
@@ -180,7 +183,7 @@
             </div>
 
             <div class="module-col module-wobble" data-module="wobble">
-              <span class="module-name">wobble</span>
+              <button type="button" class="module-name" data-module-toggle="wobble" aria-pressed="false" title="Байпас модуля wobble">wobble</button>
               <div class="knob-stage">
                 <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
                 <div class="knob-control" role="slider" tabindex="0" aria-label="wobble макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="wobble" data-default="0">
@@ -216,7 +219,7 @@
             </div>
 
             <div class="module-col module-noise" data-module="noise">
-              <span class="module-name">noise</span>
+              <button type="button" class="module-name" data-module-toggle="noise" aria-pressed="false" title="Байпас модуля noise">noise</button>
               <div class="knob-stage">
                 <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
                 <div class="knob-control" role="slider" tabindex="0" aria-label="noise макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="noise" data-default="0">
@@ -253,7 +256,7 @@
             </div>
 
             <div class="module-col module-bloom" data-module="bloom">
-              <span class="module-name">bloom</span>
+              <button type="button" class="module-name" data-module-toggle="bloom" aria-pressed="false" title="Байпас модуля bloom">bloom</button>
               <div class="knob-stage">
                 <canvas class="anim-canvas" width="176" height="176" aria-hidden="true"></canvas>
                 <div class="knob-control" role="slider" tabindex="0" aria-label="bloom макро" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-param="bloom" data-default="0">
@@ -420,12 +423,24 @@
           <ol class="install-steps">
             <li>Скачайте архив <span class="path-code">summertime-v0.1.0-windows-x64.zip</span> и распакуйте оба файла плагина.</li>
             <li>Скопируйте <span class="path-code">summertime.vst3</span> в <span class="path-code">C:\Program Files\Common Files\VST3</span> и <span class="path-code">summertime.clap</span> в <span class="path-code">C:\Program Files\Common Files\CLAP</span>.</li>
-            <li>Запустите повторное сканирование в FL Studio 2026 или Ableton Live. Для FL Studio при просадке FPS отключите <span class="path-code">DPI aware</span> в Wrapper Settings.</li>
+            <li>
+              <span>Запустите повторное сканирование в FL Studio 2026 или Ableton Live.</span>
+              <span class="info-wrap">
+                <button type="button" class="info-btn" aria-label="Совет по настройке FPS в FL Studio" aria-expanded="false" aria-controls="popover-dpi">?</button>
+                <span class="info-popover" id="popover-dpi" role="tooltip" hidden>Для FL Studio при просадке FPS окна отключите <span class="path-code">DPI aware</span> в Wrapper Settings.</span>
+              </span>
+            </li>
           </ol>
 
           <div class="install-box">
             <a class="btn-primary" href="https://github.com/thesmiletapes/summertime/releases/download/v0.1.0/summertime-v0.1.0-windows-x64.zip">Скачать summertime v0.1.0</a>
-            <p>Внутри архива собраны бандлы VST3 и CLAP для Windows 11 x64 (5.2 МБ, открытый код на Rust под лицензией MIT).</p>
+            <p class="install-note">
+              <span>Один архив для Windows 11 x64 без отдельного инсталлятора.</span>
+              <span class="info-wrap">
+                <button type="button" class="info-btn" aria-label="Состав архива и лицензия" aria-expanded="false" aria-controls="popover-archive">?</button>
+                <span class="info-popover" id="popover-archive" role="tooltip" hidden>Внутри архива: бандлы VST3 и CLAP (5.2 МБ), открытый код на Rust под лицензией MIT.</span>
+              </span>
+            </p>
             <a class="btn-secondary" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Открыть заметки к релизу</a>
           </div>
         </div>

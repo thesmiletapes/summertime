@@ -182,10 +182,22 @@
   // Initial state starts on "sunlit guitar" so visitors immediately see tactile color and subtle life,
   // unless reduced motion is requested, while still letting users switch to any of the 10 presets.
   let activePresetIdx = 4;
-  const state = Object.assign({}, PRESETS[activePresetIdx].params);
+  const state = Object.assign({
+    warmth_bypass: false,
+    dust_bypass: false,
+    air_bypass: false,
+    wobble_bypass: false,
+    noise_bypass: false,
+    bloom_bypass: false
+  }, PRESETS[activePresetIdx].params);
   const knobTargets = {};
   const knobDisplays = {};
   const animPhases = { warmth: 0, dust: 0, air: 0, wobble: 0, noise: 0, bloom: 0 };
+  const IDLE_CANVAS_INTERVAL_MS = 50;
+  let isAudioPlaying = false;
+  let lastCanvasPaintTime = 0;
+  let lastMeterLevelStr = "";
+  let lastMeterHot = null;
 
   for (const mod of MODULES) {
     knobTargets[mod] = state[mod];
@@ -230,19 +242,40 @@
     if (valArc) {
       valArc.style.strokeDasharray = `${arcLen.toFixed(2)}`;
     }
-    knobNodes.set(param, { el, isSmall, arcLen, valArc, needle, readout });
+    knobNodes.set(param, {
+      el,
+      isSmall,
+      arcLen,
+      valArc,
+      needle,
+      readout,
+      lastOffset: "",
+      lastOpacity: "",
+      lastTransform: "",
+      lastAria: "",
+      lastReadout: ""
+    });
   });
 
   const stageCanvases = new Map();
+  const moduleCols = new Map();
   document.querySelectorAll(".module-col").forEach((col) => {
     const mod = col.dataset.module;
     const canvas = col.querySelector(".anim-canvas");
+    if (mod) {
+      moduleCols.set(mod, col);
+    }
     if (mod && canvas) {
-      stageCanvases.set(mod, canvas);
+      stageCanvases.set(mod, {
+        canvas,
+        ctx: canvas.getContext("2d"),
+        cleared: false
+      });
     }
   });
 
   const outReadoutEl = document.getElementById("out-readout");
+  let lastOutReadoutStr = "";
   const meterEl = document.getElementById("rack-meter");
   const presetLabelEl = document.getElementById("preset-label");
   const presetPrevBtn = document.getElementById("preset-prev");
@@ -254,37 +287,79 @@
     const node = knobNodes.get(param);
     if (!node) return;
     const clamped = Math.min(1, Math.max(0, norm));
-    const offset = node.arcLen * (1 - clamped);
+    const offsetStr = (node.arcLen * (1 - clamped)).toFixed(2);
+    const opacityStr = clamped <= 0.002 ? "0" : "1";
     if (node.valArc) {
-      node.valArc.style.strokeDashoffset = `${offset.toFixed(2)}`;
-      node.valArc.style.opacity = clamped <= 0.002 ? "0" : "1";
+      if (node.lastOffset !== offsetStr) {
+        node.valArc.style.strokeDashoffset = offsetStr;
+        node.lastOffset = offsetStr;
+      }
+      if (node.lastOpacity !== opacityStr) {
+        node.valArc.style.opacity = opacityStr;
+        node.lastOpacity = opacityStr;
+      }
     }
-    const deg = -150 + clamped * 300;
+    const deg = (-150 + clamped * 300).toFixed(1);
     const cx = node.isSmall ? 17 : 32;
-    if (node.needle) {
-      node.needle.setAttribute("transform", `rotate(${deg.toFixed(1)} ${cx} ${cx})`);
+    const transformStr = `rotate(${deg} ${cx} ${cx})`;
+    if (node.needle && node.lastTransform !== transformStr) {
+      node.needle.setAttribute("transform", transformStr);
+      node.lastTransform = transformStr;
     }
     if (param === "out_gain_db") {
       const db = normToDb(clamped);
-      const label = `${db >= 0 && db > 0.05 ? "+" : ""}${db.toFixed(1)} dB`;
-      node.el.setAttribute("aria-valuenow", db.toFixed(1));
-      if (node.readout) node.readout.textContent = label;
-      if (outReadoutEl) outReadoutEl.textContent = label;
+      const ariaStr = db.toFixed(1);
+      const label = `${db > 0.05 ? "+" : ""}${ariaStr} dB`;
+      if (node.lastAria !== ariaStr) {
+        node.el.setAttribute("aria-valuenow", ariaStr);
+        node.lastAria = ariaStr;
+      }
+      if (node.readout && node.lastReadout !== label) {
+        node.readout.textContent = label;
+        node.lastReadout = label;
+      }
+      if (outReadoutEl && lastOutReadoutStr !== label) {
+        outReadoutEl.textContent = label;
+        lastOutReadoutStr = label;
+      }
     } else {
       const pct = Math.round(clamped * 100);
-      node.el.setAttribute("aria-valuenow", String(pct));
-      if (node.readout) node.readout.textContent = `${pct}%`;
+      const ariaStr = String(pct);
+      const label = `${pct}%`;
+      if (node.lastAria !== ariaStr) {
+        node.el.setAttribute("aria-valuenow", ariaStr);
+        node.lastAria = ariaStr;
+      }
+      if (node.readout && node.lastReadout !== label) {
+        node.readout.textContent = label;
+        node.lastReadout = label;
+      }
     }
   }
 
   function syncAriaNow(param, norm) {
     const node = knobNodes.get(param);
     if (!node) return;
-    if (param === "out_gain_db") {
-      const db = normToDb(norm);
-      node.el.setAttribute("aria-valuenow", db.toFixed(1));
-    } else {
-      node.el.setAttribute("aria-valuenow", String(Math.round(norm * 100)));
+    const ariaStr = param === "out_gain_db"
+      ? normToDb(norm).toFixed(1)
+      : String(Math.round(norm * 100));
+    if (node.lastAria !== ariaStr) {
+      node.el.setAttribute("aria-valuenow", ariaStr);
+      node.lastAria = ariaStr;
+    }
+  }
+
+  function syncModuleBypassUI() {
+    for (const mod of MODULES) {
+      const bypassed = Boolean(state[`${mod}_bypass`]);
+      const col = moduleCols.get(mod);
+      if (col) {
+        col.classList.toggle("is-bypassed", bypassed);
+      }
+      const btn = document.querySelector(`[data-module-toggle="${mod}"]`);
+      if (btn) {
+        btn.setAttribute("aria-pressed", bypassed ? "true" : "false");
+      }
     }
   }
 
@@ -371,6 +446,7 @@
       state[k] = p[k];
     }
     for (const mod of MODULES) {
+      state[`${mod}_bypass`] = false;
       knobTargets[mod] = state[mod];
       knobTargets[`${mod}_mix`] = state[`${mod}_mix`];
     }
@@ -383,6 +459,7 @@
       }
     }
     syncModeButtons();
+    syncModuleBypassUI();
     updatePresetUI();
     ensureLoop();
   }
@@ -405,15 +482,21 @@
   }
 
   // Procedural module animations faithfully adapted from crates/summertime-plugin/src/ui_anim.rs
-  function paintModuleHalo(mod, norm, phase, canvas) {
-    const ctx = canvas.getContext("2d");
+  function paintModuleHalo(mod, norm, phase, stage) {
+    const { canvas, ctx } = stage;
     if (!ctx) return;
     const w = canvas.width;
     const h = canvas.height;
+    const tier = state[`${mod}_bypass`] ? 0 : quantizeTier(norm);
+    if (tier === 0) {
+      if (!stage.cleared) {
+        ctx.clearRect(0, 0, w, h);
+        stage.cleared = true;
+      }
+      return;
+    }
+    stage.cleared = false;
     ctx.clearRect(0, 0, w, h);
-
-    const tier = quantizeTier(norm);
-    if (tier === 0) return;
 
     const cx = w * 0.5;
     const cy = h * 0.5;
@@ -595,22 +678,32 @@
   let lastTime = 0;
   let isRackVisible = true;
 
-  function updateMeter() {
+  function updateMeter(now) {
     if (!meterEl) return;
     let energy = 0;
     for (const mod of MODULES) {
-      energy += state[mod] * state[`${mod}_mix`];
+      if (!state[`${mod}_bypass`]) {
+        energy += state[mod] * state[`${mod}_mix`];
+      }
     }
     const baseLevel = Math.min(1, energy / 3.2 + (state.out_gain_db > 0 ? state.out_gain_db / 24 : 0));
-    const pulse = reducedMotionQuery.matches ? 0 : Math.sin(performance.now() * 0.004) * 0.04;
+    const pulse = (reducedMotionQuery.matches || !isAudioPlaying) ? 0 : Math.sin(now * 0.004) * 0.04;
     const level = energy > 0.01 ? Math.min(1, Math.max(0.08, baseLevel + pulse)) : 0;
-    meterEl.style.transform = `scaleX(${level.toFixed(3)})`;
-    meterEl.classList.toggle("is-hot", state.out_gain_db > 4);
+    const levelStr = level.toFixed(3);
+    if (lastMeterLevelStr !== levelStr) {
+      meterEl.style.transform = `scaleX(${levelStr})`;
+      lastMeterLevelStr = levelStr;
+    }
+    const isHot = state.out_gain_db > 4;
+    if (lastMeterHot !== isHot) {
+      meterEl.classList.toggle("is-hot", isHot);
+      lastMeterHot = isHot;
+    }
   }
 
   function tick(now) {
     rafId = null;
-    if (!isRackVisible) return;
+    if (!isRackVisible || document.hidden) return;
     const dt = lastTime ? Math.min(0.05, (now - lastTime) / 1000) : 1 / 60;
     lastTime = now;
 
@@ -618,43 +711,62 @@
     for (const param of Object.keys(knobTargets)) {
       const cur = knobDisplays[param];
       const tgt = knobTargets[param];
-      if (reducedMotionQuery.matches) {
-        knobDisplays[param] = tgt;
-      } else {
-        knobDisplays[param] = stepSpring(cur, tgt, dt);
-        if (Math.abs(knobDisplays[param] - tgt) > ANIM_EPSILON) {
+      let next = tgt;
+      if (!reducedMotionQuery.matches) {
+        next = stepSpring(cur, tgt, dt);
+        if (Math.abs(next - tgt) > ANIM_EPSILON) {
           stillAnimating = true;
         }
       }
-      renderKnobVisual(param, knobDisplays[param]);
+      knobDisplays[param] = next;
+      if (next !== cur) {
+        renderKnobVisual(param, next);
+      }
     }
 
     let anyModuleActive = false;
     for (const mod of MODULES) {
       const val = knobDisplays[mod];
-      const tier = quantizeTier(val);
+      const bypassed = Boolean(state[`${mod}_bypass`]);
+      const tier = bypassed ? 0 : quantizeTier(val);
       if (tier > 0 && !reducedMotionQuery.matches) {
         anyModuleActive = true;
-        const speedStep = Math.round(val * 50);
-        const speed = 0.65 + (speedStep / 50) * 2.1;
-        animPhases[mod] = (animPhases[mod] + dt * speed) % (1000 * TAU);
-      }
-      const canvas = stageCanvases.get(mod);
-      if (canvas) {
-        paintModuleHalo(mod, val, animPhases[mod], canvas);
       }
     }
 
-    updateMeter();
+    const shouldThrottleCanvas = !stillAnimating && !isAudioPlaying && anyModuleActive;
+    const shouldPaintCanvas = !shouldThrottleCanvas || (now - lastCanvasPaintTime >= IDLE_CANVAS_INTERVAL_MS);
 
-    if (stillAnimating || anyModuleActive) {
+    if (shouldPaintCanvas) {
+      const phaseDt = shouldThrottleCanvas ? Math.min(0.1, (now - (lastCanvasPaintTime || now)) / 1000) : dt;
+      lastCanvasPaintTime = now;
+      for (const mod of MODULES) {
+        const val = knobDisplays[mod];
+        const bypassed = Boolean(state[`${mod}_bypass`]);
+        const tier = bypassed ? 0 : quantizeTier(val);
+        if (tier > 0 && !reducedMotionQuery.matches) {
+          const speedStep = Math.round(val * 50);
+          const speed = 0.65 + (speedStep / 50) * 2.1;
+          animPhases[mod] = (animPhases[mod] + phaseDt * speed) % (1000 * TAU);
+        }
+        const stage = stageCanvases.get(mod);
+        if (stage) {
+          paintModuleHalo(mod, val, animPhases[mod], stage);
+        }
+      }
+    }
+
+    updateMeter(now);
+
+    if (stillAnimating || anyModuleActive || isAudioPlaying) {
       rafId = requestAnimationFrame(tick);
     }
   }
 
   function ensureLoop() {
-    if (rafId === null && isRackVisible) {
+    if (rafId === null && isRackVisible && !document.hidden) {
       lastTime = performance.now();
+      lastCanvasPaintTime = 0;
       rafId = requestAnimationFrame(tick);
     }
   }
@@ -748,6 +860,100 @@
     });
   });
 
+  document.querySelectorAll("[data-module-toggle]").forEach((btn) => {
+    const mod = btn.dataset.moduleToggle;
+    if (!mod) return;
+    btn.addEventListener("click", () => {
+      state[`${mod}_bypass`] = !state[`${mod}_bypass`];
+      syncModuleBypassUI();
+      ensureLoop();
+    });
+  });
+
+  // Accessible ? popovers with hover, focus, click, Escape, outside click, and viewport clamping
+  const popoverWraps = [];
+  function clampPopover(popover) {
+    popover.style.setProperty("--popover-shift", "0px");
+    popover.classList.remove("is-below");
+    const rect = popover.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    if (rect.top < 12) {
+      popover.classList.add("is-below");
+    }
+    let shift = 0;
+    if (rect.left < 12) {
+      shift = 12 - rect.left;
+    } else if (rect.right > vw - 12) {
+      shift = (vw - 12) - rect.right;
+    }
+    if (shift !== 0) {
+      popover.style.setProperty("--popover-shift", `${shift.toFixed(1)}px`);
+    }
+  }
+
+  function closeAllPopovers(exceptWrap) {
+    for (const entry of popoverWraps) {
+      if (entry.wrap !== exceptWrap) {
+        entry.pinned = false;
+        entry.hovered = false;
+        entry.focused = false;
+        entry.popover.hidden = true;
+        entry.btn.setAttribute("aria-expanded", "false");
+      }
+    }
+  }
+
+  document.querySelectorAll(".info-wrap").forEach((wrap) => {
+    const btn = wrap.querySelector(".info-btn");
+    const popover = wrap.querySelector(".info-popover");
+    if (!btn || !popover) return;
+    const entry = { wrap, btn, popover, pinned: false, hovered: false, focused: false };
+    popoverWraps.push(entry);
+
+    const sync = () => {
+      const open = entry.pinned || entry.hovered || entry.focused;
+      popover.hidden = !open;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        clampPopover(popover);
+      }
+    };
+
+    wrap.addEventListener("mouseenter", () => {
+      entry.hovered = true;
+      sync();
+    });
+    wrap.addEventListener("mouseleave", () => {
+      entry.hovered = false;
+      sync();
+    });
+    wrap.addEventListener("focusin", () => {
+      entry.focused = true;
+      sync();
+    });
+    wrap.addEventListener("focusout", (e) => {
+      if (!wrap.contains(e.relatedTarget)) {
+        entry.focused = false;
+        sync();
+      }
+    });
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willPin = !entry.pinned;
+      closeAllPopovers(willPin ? wrap : null);
+      entry.pinned = willPin;
+      sync();
+    });
+  });
+
+  window.addEventListener("resize", () => {
+    for (const entry of popoverWraps) {
+      if (!entry.popover.hidden) {
+        clampPopover(entry.popover);
+      }
+    }
+  });
+
   presetPrevBtn?.addEventListener("click", () => {
     const nextIdx = activePresetIdx < 0 ? 0 : activePresetIdx - 1;
     applyPreset(nextIdx);
@@ -769,12 +975,34 @@
     if (!presetMenuEl.hidden && !presetMenuEl.contains(e.target) && !presetDropdownBtn.contains(e.target)) {
       togglePresetMenu(false);
     }
+    if (!e.target.closest(".info-wrap")) {
+      closeAllPopovers(null);
+    }
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !presetMenuEl.hidden) {
-      togglePresetMenu(false);
-      presetDropdownBtn.focus();
+    if (e.key === "Escape") {
+      if (!presetMenuEl.hidden) {
+        togglePresetMenu(false);
+        presetDropdownBtn.focus();
+      }
+      for (const entry of popoverWraps) {
+        if (!entry.popover.hidden) {
+          const wasInside = entry.wrap.contains(document.activeElement);
+          entry.pinned = false;
+          entry.hovered = false;
+          entry.focused = false;
+          entry.popover.hidden = true;
+          entry.btn.setAttribute("aria-expanded", "false");
+          if (wasInside) entry.btn.focus();
+        }
+      }
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && isRackVisible) {
+      ensureLoop();
     }
   });
 
@@ -792,6 +1020,7 @@
 
   buildPresetMenu();
   syncModeButtons();
+  syncModuleBypassUI();
   updatePresetUI();
   for (const param of Object.keys(knobDisplays)) {
     renderKnobVisual(param, knobDisplays[param]);
