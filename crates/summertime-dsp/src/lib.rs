@@ -300,6 +300,24 @@ impl SummertimeDsp {
         right: &mut [f32],
         params: &SummertimeParams,
     ) -> ProcessTelemetry {
+        self.process_inner(left, Some(right), params)
+    }
+
+    /// Processes a mono audio block in-place with zero heap allocations.
+    pub fn process_mono(
+        &mut self,
+        mono: &mut [f32],
+        params: &SummertimeParams,
+    ) -> ProcessTelemetry {
+        self.process_inner(mono, None, params)
+    }
+
+    fn process_inner(
+        &mut self,
+        left: &mut [f32],
+        right: Option<&mut [f32]>,
+        params: &SummertimeParams,
+    ) -> ProcessTelemetry {
         let _ftz_daz = FtzDazGuard::new();
         self.smoothers.set_targets(params);
 
@@ -312,7 +330,7 @@ impl SummertimeDsp {
     fn process_settled(
         &mut self,
         left: &mut [f32],
-        right: &mut [f32],
+        mut right: Option<&mut [f32]>,
         params: &SummertimeParams,
     ) -> ProcessTelemetry {
         const CHUNK: usize = 64;
@@ -337,7 +355,10 @@ impl SummertimeDsp {
             db_to_gain(out_db)
         };
 
-        let len = left.len().min(right.len());
+        let len = match right.as_deref() {
+            Some(r) => left.len().min(r.len()),
+            None => left.len(),
+        };
         let mut out_peak = 0.0_f32;
         let mut noise_activity = 0.0_f32;
         let mut in_buf = [[0.0_f32; 2]; CHUNK];
@@ -346,24 +367,27 @@ impl SummertimeDsp {
 
         for start in (0..len).step_by(CHUNK) {
             let count = (len - start).min(CHUNK);
-            if bypass_wet >= 1.0 {
+            if let Some(r) = right.as_deref() {
                 for i in 0..count {
                     let frame = [
                         sanitize_audio(left[start + i]),
-                        sanitize_audio(right[start + i]),
+                        sanitize_audio(r[start + i]),
                     ];
                     self.dry_delay.push(frame);
+                    if bypass_wet < 1.0 {
+                        dry_buf[i] = self.dry_delay.read_int(latency);
+                    }
                     in_buf[i] = frame;
                     wet_buf[i] = frame;
                 }
             } else {
                 for i in 0..count {
-                    let frame = [
-                        sanitize_audio(left[start + i]),
-                        sanitize_audio(right[start + i]),
-                    ];
+                    let s = sanitize_audio(left[start + i]);
+                    let frame = [s, s];
                     self.dry_delay.push(frame);
-                    dry_buf[i] = self.dry_delay.read_int(latency);
+                    if bypass_wet < 1.0 {
+                        dry_buf[i] = self.dry_delay.read_int(latency);
+                    }
                     in_buf[i] = frame;
                     wet_buf[i] = frame;
                 }
@@ -385,21 +409,15 @@ impl SummertimeDsp {
                 .process_block(wet_slice, bl, bl_mix, params.bloom_mode);
 
             if bypass_wet >= 1.0 {
-                for i in 0..count {
-                    let out = [
-                        soft_limit(wet_buf[i][0] * out_gain),
-                        soft_limit(wet_buf[i][1] * out_gain),
+                for slot in wet_buf.iter_mut().take(count) {
+                    *slot = [
+                        soft_limit(slot[0] * out_gain),
+                        soft_limit(slot[1] * out_gain),
                     ];
-                    left[start + i] = out[0];
-                    right[start + i] = out[1];
-                    out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
                 }
             } else if bypass_wet <= 0.0 {
                 for i in 0..count {
-                    let out = [soft_limit(dry_buf[i][0]), soft_limit(dry_buf[i][1])];
-                    left[start + i] = out[0];
-                    right[start + i] = out[1];
-                    out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
+                    wet_buf[i] = [soft_limit(dry_buf[i][0]), soft_limit(dry_buf[i][1])];
                 }
             } else {
                 for i in 0..count {
@@ -407,10 +425,22 @@ impl SummertimeDsp {
                     let g1 = wet_buf[i][1] * out_gain;
                     let b0 = dry_buf[i][0] + bypass_wet * (g0 - dry_buf[i][0]);
                     let b1 = dry_buf[i][1] + bypass_wet * (g1 - dry_buf[i][1]);
-                    let out = [soft_limit(b0), soft_limit(b1)];
+                    wet_buf[i] = [soft_limit(b0), soft_limit(b1)];
+                }
+            }
+
+            if let Some(r) = right.as_deref_mut() {
+                for i in 0..count {
+                    let out = wet_buf[i];
                     left[start + i] = out[0];
-                    right[start + i] = out[1];
+                    r[start + i] = out[1];
                     out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
+                }
+            } else {
+                for i in 0..count {
+                    let out = wet_buf[i][0];
+                    left[start + i] = out;
+                    out_peak = out_peak.max(out.abs());
                 }
             }
         }
@@ -425,15 +455,24 @@ impl SummertimeDsp {
     fn process_unsettled(
         &mut self,
         left: &mut [f32],
-        right: &mut [f32],
+        mut right: Option<&mut [f32]>,
         params: &SummertimeParams,
     ) -> ProcessTelemetry {
         let latency = self.wobble.latency_samples();
+        let len = match right.as_deref() {
+            Some(r) => left.len().min(r.len()),
+            None => left.len(),
+        };
         let mut out_peak = 0.0_f32;
         let mut noise_activity = 0.0_f32;
 
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let in_frame = [sanitize_audio(*l), sanitize_audio(*r)];
+        for i in 0..len {
+            let l = sanitize_audio(left[i]);
+            let r = match right.as_deref() {
+                Some(rch) => sanitize_audio(rch[i]),
+                None => l,
+            };
+            let in_frame = [l, r];
             self.dry_delay.push(in_frame);
             let dry = self.dry_delay.read_int(latency);
 
@@ -480,10 +519,13 @@ impl SummertimeDsp {
             };
 
             let out = [soft_limit(bypassed[0]), soft_limit(bypassed[1])];
-            *l = out[0];
-            *r = out[1];
-
-            out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
+            left[i] = out[0];
+            if let Some(rch) = right.as_deref_mut() {
+                rch[i] = out[1];
+                out_peak = out_peak.max(out[0].abs().max(out[1].abs()));
+            } else {
+                out_peak = out_peak.max(out[0].abs());
+            }
             noise_activity = noise_activity.max(noise_lvl * bypass_wet);
         }
 

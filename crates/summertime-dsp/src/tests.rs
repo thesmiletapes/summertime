@@ -947,3 +947,237 @@ fn sl4_tc_01_presets_process_and_switch_cleanly_at_48k() {
 
     assert_all_states_non_subnormal(&dsp, "sequential_preset_switch");
 }
+
+#[test]
+fn v2_s1_tc_01_mono_all_modules_and_bypass_pdc() {
+    let sr = 48_000.0;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, 256);
+    let latency = dsp.latency_samples();
+
+    // 1. Bypass PDC alignment in mono.
+    let bypass_params = SummertimeParams {
+        warmth: 0.8,
+        dust: 0.7,
+        air: 0.6,
+        wobble: 0.7,
+        noise: 0.5,
+        bloom: 0.6,
+        bypass: true,
+        ..SummertimeParams::default()
+    };
+    dsp.snap_params(&bypass_params);
+    let mut impulse = vec![0.0_f32; latency + 64];
+    impulse[0] = 0.5;
+    dsp.process_mono(&mut impulse, &bypass_params);
+    for (idx, &sample) in impulse.iter().enumerate() {
+        assert!(sample.is_finite() && !sample.is_subnormal());
+        let expected = if idx == latency { 0.5 } else { 0.0 };
+        assert!(
+            (sample - expected).abs() < 1e-6,
+            "mono bypass PDC mismatch at {idx}: got {sample}, expected {expected}"
+        );
+    }
+
+    // 2. Impulse, sine, and silence across all 6 modules and modes in mono.
+    let mode_combos = [
+        (
+            WarmthMode::Tape,
+            DustMode::Mpc,
+            AirMode::Fresh,
+            WobbleMode::Wow,
+            NoiseMode::Tape,
+            BloomMode::Room,
+        ),
+        (
+            WarmthMode::Tube,
+            DustMode::Vinyl,
+            AirMode::Silk,
+            WobbleMode::Tape,
+            NoiseMode::Vinyl,
+            BloomMode::Hall,
+        ),
+        (
+            WarmthMode::Crunch,
+            DustMode::Lofi,
+            AirMode::Muff,
+            WobbleMode::Warped,
+            NoiseMode::Pink,
+            BloomMode::Smile,
+        ),
+        (
+            WarmthMode::Tape,
+            DustMode::Mpc,
+            AirMode::Fresh,
+            WobbleMode::Tape,
+            NoiseMode::Muff,
+            BloomMode::Shimmer,
+        ),
+    ];
+
+    for (combo_idx, &(wm, dm, am, wbm, nm, blm)) in mode_combos.iter().enumerate() {
+        dsp.reset();
+        let params = SummertimeParams {
+            warmth: 0.75,
+            warmth_mode: wm,
+            warmth_mix: 0.85,
+            dust: 0.65,
+            dust_mode: dm,
+            dust_mix: 0.8,
+            air: 0.6,
+            air_mode: am,
+            air_mix: 0.85,
+            wobble: 0.55,
+            wobble_mode: wbm,
+            wobble_mix: 0.75,
+            noise: 0.5,
+            noise_mode: nm,
+            noise_mix: 0.9,
+            bloom: 0.7,
+            bloom_mode: blm,
+            bloom_mix: 0.8,
+            out_gain_db: 0.0,
+            bypass: false,
+        };
+        dsp.snap_params(&params);
+
+        let mut buf = vec![0.0_f32; 256];
+        // Impulse + sine + 2s silence tail.
+        for blk in 0..380 {
+            buf.fill(0.0);
+            if blk == 0 {
+                buf[0] = 0.8;
+            } else if blk < 16 {
+                for (i, slot) in buf.iter_mut().enumerate() {
+                    let t = (blk * 256 + i) as f32 / sr;
+                    *slot = 0.4 * (TAU * 330.0 * t).sin();
+                }
+            }
+            let tel = dsp.process_mono(&mut buf, &params);
+            assert!(tel.out_peak.is_finite() && tel.noise_activity.is_finite());
+            for &s in &buf {
+                assert!(s.is_finite(), "combo {combo_idx} non-finite sample");
+                assert!(!s.is_subnormal(), "combo {combo_idx} subnormal sample");
+            }
+        }
+        assert_all_states_non_subnormal(&dsp, "v2_s1_tc_01_mono");
+    }
+}
+
+#[test]
+fn v2_s1_tc_02_mono_bloom_noise_energy_matches_stereo() {
+    let sr = 48_000.0;
+    let len = 8192;
+    let rms = |xs: &[f32]| -> f32 {
+        let sum_sq: f32 = xs.iter().map(|&x| x * x).sum();
+        (sum_sq / xs.len() as f32).sqrt()
+    };
+
+    for bloom_mode in [
+        BloomMode::Room,
+        BloomMode::Hall,
+        BloomMode::Smile,
+        BloomMode::Shimmer,
+    ] {
+        for noise_mode in [
+            NoiseMode::Tape,
+            NoiseMode::Vinyl,
+            NoiseMode::Pink,
+            NoiseMode::Muff,
+        ] {
+            let params = SummertimeParams {
+                noise: 0.75,
+                noise_mode,
+                noise_mix: 1.0,
+                bloom: 0.8,
+                bloom_mode,
+                bloom_mix: 1.0,
+                ..SummertimeParams::default()
+            };
+
+            let mut dsp_mono = SummertimeDsp::new();
+            dsp_mono.prepare(sr, len);
+            dsp_mono.snap_params(&params);
+
+            let mut dsp_stereo = SummertimeDsp::new();
+            dsp_stereo.prepare(sr, len);
+            dsp_stereo.snap_params(&params);
+
+            let mut mono = vec![0.0_f32; len];
+            let mut left = vec![0.0_f32; len];
+            let mut right = vec![0.0_f32; len];
+            for i in 0..len {
+                let t = i as f32 / sr;
+                let s = 0.3 * (TAU * 220.0 * t).sin() + 0.15 * (TAU * 880.0 * t).sin();
+                mono[i] = s;
+                left[i] = s;
+                right[i] = s;
+            }
+
+            dsp_mono.process_mono(&mut mono, &params);
+            dsp_stereo.process(&mut left, &mut right, &params);
+
+            let mono_rms = rms(&mono).max(1e-9);
+            let stereo_rms = rms(&left).max(1e-9);
+            let diff_db = 20.0 * (mono_rms / stereo_rms).log10();
+            assert!(
+                diff_db.abs() <= 1.5,
+                "energy mismatch for {bloom_mode:?}/{noise_mode:?}: {diff_db:.3} dB"
+            );
+        }
+    }
+}
+
+#[test]
+fn v2_s1_tc_03_mono_to_stereo_preserves_width() {
+    let sr = 48_000.0;
+    let len = 2048;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, len);
+
+    let input: Vec<f32> = (0..len)
+        .map(|i| 0.35 * (TAU * 440.0 * i as f32 / sr).sin())
+        .collect();
+
+    // Active noise + bloom: L and R must diverge (stereo width preserved).
+    let wet_params = SummertimeParams {
+        noise: 0.7,
+        noise_mode: NoiseMode::Vinyl,
+        noise_mix: 1.0,
+        bloom: 0.75,
+        bloom_mode: BloomMode::Hall,
+        bloom_mix: 1.0,
+        ..SummertimeParams::default()
+    };
+    dsp.snap_params(&wet_params);
+    let mut left = input.clone();
+    let mut right = input.clone();
+    dsp.process(&mut left, &mut right, &wet_params);
+    let max_lr_diff = left
+        .iter()
+        .zip(right.iter())
+        .map(|(l, r)| (l - r).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_lr_diff > 1e-3,
+        "expected stereo spread in 1->2 with active noise+bloom, got diff={max_lr_diff}"
+    );
+
+    // Disabled noise + bloom (and wobble/dust dither): L == R.
+    dsp.reset();
+    let mono_fx_params = SummertimeParams {
+        warmth: 0.6,
+        air: 0.4,
+        ..SummertimeParams::default()
+    };
+    dsp.snap_params(&mono_fx_params);
+    let mut left_eq = input.clone();
+    let mut right_eq = input;
+    dsp.process(&mut left_eq, &mut right_eq, &mono_fx_params);
+    for (i, (l, r)) in left_eq.iter().zip(right_eq.iter()).enumerate() {
+        assert!(
+            (l - r).abs() <= 1e-6,
+            "expected L == R without stereo FX at {i}: l={l}, r={r}"
+        );
+    }
+}
