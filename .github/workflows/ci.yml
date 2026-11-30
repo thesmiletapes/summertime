@@ -279,6 +279,8 @@ jobs:
       - name: Build Steinberg VST3 validator
         if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev
           git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
           cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF
           cmake --build vst3sdk-build --config Release --target validator
