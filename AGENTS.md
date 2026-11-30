@@ -25,14 +25,40 @@
 
 ## 2. КАРТА ДОКУМЕНТАЦИИ И СЛАЙСОВ
 
-Разработка идет строго последовательно по 5 слайсам:
+Разработка идет последовательно по релизам и слайсам внутри них:
 
-1. [MAIN-SPEC.md](docs/MAIN-SPEC.md) - финальное ТЗ, параметры, DSP-тракт, UX/UI и свод рисков.
-2. [SLICE-01-ENV-AND-DSP-CORE.md](docs/SLICES/SLICE-01-ENV-AND-DSP-CORE.md) - среда Rust, линтеры, `summertime-dsp`, CLI для `.wav`, unit-тесты DSP.
-3. [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](docs/SLICES/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) - каркас `nice-plug`, 20 параметров, сборка VST3/CLAP, интеграционный gate в FL Studio 2026.
-4. [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](docs/SLICES/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) - кастомный UI `680x360`, 6 модулей (`macro` + `mode` + `mix`), `out`, пружина 60 fps, умный repaint, HiDPI.
-5. [SLICE-04-PRESETS-AND-PROFILING.md](docs/SLICES/SLICE-04-PRESETS-AND-PROFILING.md) - 10 встроенных пресетов, атомарный Undo, профилирование CPU `< 3%` и RAM `< 20` МБ.
-6. [SLICE-05-VALIDATION-AND-RELEASE.md](docs/SLICES/SLICE-05-VALIDATION-AND-RELEASE.md) - `clap-validator`, VST3 `validator`, аудит лицензий, `README.md`, `.zip`-релиз.
+- [MAIN-SPEC.md](docs/MAIN-SPEC.md) - финальное ТЗ `v0.1.0`, параметры, DSP-тракт, UX/UI и свод рисков.
+- [ROADMAP.md](docs/ROADMAP.md) - дорожная карта пост-MVP релизов `v0.2.0` - `v0.4.0` (локальный файл, в `.gitignore`).
+
+Локальные планы слайсов в `docs/slices/` (в `.gitignore`):
+
+### РЕЛИЗ V0.1.0 (`DOCS/SLICES/SLICES-V0.1.0/`, ЗАВЕРШЕН)
+
+1. [SLICE-01-ENV-AND-DSP-CORE.md](docs/slices/slices-v0.1.0/SLICE-01-ENV-AND-DSP-CORE.md) - среда Rust, линтеры, `summertime-dsp`, CLI для `.wav`, unit-тесты DSP.
+2. [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](docs/slices/slices-v0.1.0/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) - каркас `nice-plug`, 20 параметров, сборка VST3/CLAP, gate в FL Studio 2026.
+3. [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](docs/slices/slices-v0.1.0/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) - кастомный UI `680x360`, 6 модулей (`macro` + `mode` + `mix`), `out`, пружина 60 fps, умный repaint, HiDPI.
+4. [SLICE-04-PRESETS-AND-PROFILING.md](docs/slices/slices-v0.1.0/SLICE-04-PRESETS-AND-PROFILING.md) - 10 встроенных пресетов, атомарный Undo, профилирование CPU `< 3%` и RAM `< 20` МБ.
+5. [SLICE-05-VALIDATION-AND-RELEASE.md](docs/slices/slices-v0.1.0/SLICE-05-VALIDATION-AND-RELEASE.md) - `clap-validator`, VST3 `validator`, аудит лицензий, `README.md`, `.zip`-релиз.
+
+### РЕЛИЗ V0.2.0 (`DOCS/SLICES/SLICES-V0.2.0/`)
+
+1. [SLICE-01-MONO-AND-CHANNEL-LAYOUTS.md](docs/slices/slices-v0.2.0/SLICE-01-MONO-AND-CHANNEL-LAYOUTS.md) - раскладки `1 -> 1` (True Mono), `1 -> 2` и `2 -> 2`.
+2. [SLICE-02-UX-PRESETS-BYPASS-AND-RESIZE.md](docs/slices/slices-v0.2.0/SLICE-02-UX-PRESETS-BYPASS-AND-RESIZE.md) - пользовательские пресеты `.json` (`rfd`), 6 `BoolParam` байпаса модулей, `lock out`, snap-ресайз, `Ctrl+Z`.
+3. [SLICE-03-SITE-AND-WASM-MINI-DAW.md](docs/slices/slices-v0.2.0/SLICE-03-SITE-AND-WASM-MINI-DAW.md) - оптимизация `site/`, `summertime-wasm` + `AudioWorklet`, 4-дорожечная мини-DAW с моками и загрузкой аудио.
+4. [SLICE-04-CI-LINTING-AND-AGENTS.md](docs/slices/slices-v0.2.0/SLICE-04-CI-LINTING-AND-AGENTS.md) - обновление `AGENTS.md`, линтеры `site/`, `.github/workflows/ci.yml` и `pages.yml`.
+
+### РЕЛИЗ V0.3.0 (`DOCS/SLICES/SLICES-V0.3.0/`)
+
+1. [SLICE-01-CROSS-PLATFORM-MACOS-AND-LINUX.md](docs/slices/slices-v0.3.0/SLICE-01-CROSS-PLATFORM-MACOS-AND-LINUX.md) - ARM64 `FPCR` FTZ, macOS Universal, Linux x64 (`PKGBUILD`, `.deb`, тарбол).
+2. [SLICE-02-OS-INSTALLERS.md](docs/slices/slices-v0.3.0/SLICE-02-OS-INSTALLERS.md) - фасадные инсталляторы: Inno Setup `.exe`, macOS `.pkg`, Linux `install.sh`.
+3. [SLICE-03-STRESS-FUZZ-AND-EDGE-CASES.md](docs/slices/slices-v0.3.0/SLICE-03-STRESS-FUZZ-AND-EDGE-CASES.md) - частоты `8..384 kHz`, буферы `1..8192`, фаззинг `NaN`/`Inf`, 16+ инстансов.
+4. [SLICE-04-RELEASE-CI-CD-PIPELINE.md](docs/slices/slices-v0.3.0/SLICE-04-RELEASE-CI-CD-PIPELINE.md) - `.github/workflows/release.yml`, `cargo-deny`, `SHA256SUMS.txt`, draft GitHub Release.
+
+### РЕЛИЗ V0.4.0 (`DOCS/SLICES/SLICES-V0.4.0/`)
+
+1. [SLICE-01-IN-PLUGIN-UPDATE-CHECKER.md](docs/slices/slices-v0.4.0/SLICE-01-IN-PLUGIN-UPDATE-CHECKER.md) - ручная проверка обновлений по клику на `summertime` с предупреждением и жестким оффлайном по умолчанию.
+2. [SLICE-02-PACKAGE-MANAGERS-AND-SITE.md](docs/slices/slices-v0.4.0/SLICE-02-PACKAGE-MANAGERS-AND-SITE.md) - `winget`, `AUR`, `Homebrew Cask` и раздел поддержки/матрицы на `site/`.
+3. [SLICE-03-AUV2-WRAPPER-SPIKE.md](docs/slices/slices-v0.4.0/SLICE-03-AUV2-WRAPPER-SPIKE.md) - исследовательский spike по обертке `AUv2` через `clap-wrapper` (ADR).
 
 **Правило перехода:** переход к следующему слайсу запрещен, пока не пройдены все автоматические и ручные проверки (Gate) текущего слайса.
 
