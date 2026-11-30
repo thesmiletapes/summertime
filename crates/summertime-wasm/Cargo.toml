@@ -1,0 +1,15 @@
+[package]
+name = "summertime-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency WebAssembly AudioWorklet wrapper for summertime-dsp"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+summertime-dsp = { path = "../summertime-dsp" }
+
+[lints]
+workspace = true

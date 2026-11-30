@@ -2619,6 +2619,13 @@ name = "summertime-dsp"
 version = "0.1.0"
 
 [[package]]
+name = "summertime-wasm"
+version = "0.1.0"
+dependencies = [
+ "summertime-dsp",
+]
+
+[[package]]
 name = "symlink"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

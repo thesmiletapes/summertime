@@ -4,6 +4,7 @@ members = [
     "crates/summertime-dsp",
     "crates/summertime-cli",
     "crates/summertime-plugin",
+    "crates/summertime-wasm",
     "xtask",
 ]
 
