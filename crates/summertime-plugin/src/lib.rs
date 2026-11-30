@@ -140,24 +140,11 @@ impl Plugin for SummertimePlugin {
             ),
             1.0,
         );
-        let resize_hint = nice_plug::editor::ResizeHint {
-            can_resize: true,
-            can_resize_horizontally: true,
-            can_resize_vertically: true,
-            preserve_aspect_ratio: true,
-            aspect_ratio_width: 680,
-            aspect_ratio_height: 360,
-            size_constraints: nice_plug::editor::SizeConstraints::Logical {
-                min_size: Some(nice_plug::editor::dpi::LogicalSize::new(510.0, 270.0)),
-                max_size: Some(nice_plug::editor::dpi::LogicalSize::new(1020.0, 540.0)),
-            },
-        };
         create_egui_editor(
             self.editor_state.clone(),
             self.repaint_notifier.clone(),
             EguiNiceSettings::new()
                 .with_tile("summertime")
-                .with_resize_hint(resize_hint)
                 .with_graphics_config(GraphicsConfig {
                     gl_config,
                     ..Default::default()

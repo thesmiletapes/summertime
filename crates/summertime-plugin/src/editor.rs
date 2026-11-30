@@ -42,7 +42,7 @@ const PRESET_PILL_HEIGHT: f32 = 24.0;
 const PRESET_DROPDOWN_WIDTH: f32 = 224.0;
 const PRESET_PILL_MAX_CHARS: usize = 24;
 const PRESET_ROW_MAX_CHARS: usize = 20;
-const SCALE_STEPS: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
+const SCALE_STEPS: [f32; 4] = [1.0, 1.15, 1.3, 1.5];
 const MAX_UNDO_STEPS: usize = 64;
 const PRESET_CATEGORY_ORDER: [PresetCategory; 5] = [
     PresetCategory::Init,
@@ -72,6 +72,7 @@ pub struct SummertimeEditor {
     target_zoom: f32,
     save_btn_alpha: f32,
     help_hover_t: f32,
+    size_hover_t: f32,
     undo_stack: Vec<SummertimeParams>,
     redo_stack: Vec<SummertimeParams>,
     gesture_start_snapshot: Option<SummertimeParams>,
@@ -142,6 +143,7 @@ impl SummertimeEditor {
             target_zoom: scale,
             save_btn_alpha,
             help_hover_t: 0.0,
+            size_hover_t: 0.0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             gesture_start_snapshot: None,
@@ -184,21 +186,13 @@ impl NiceEguiApp for SummertimeEditor {
         Ok(())
     }
 
-    fn resized(&mut self, size: nice_plug_egui::baseview::WindowSize) {
-        let scale_w = size.logical.width as f32 / WINDOW_SIZE.width;
-        let scale_h = size.logical.height as f32 / WINDOW_SIZE.height;
-        let scale = scale_w.min(scale_h).clamp(0.75, 1.5);
-        self.target_zoom = scale;
-        self.params.set_ui_scale(snap_ui_scale(scale));
-    }
-
     fn editor_closed(&mut self) {
         self.open_state = None;
         self.preset_dropdown_open = false;
         self.pending_delete_user_preset = None;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut nice_plug_egui::Frame) {
         let Some(state) = self.open_state.as_mut() else {
             return;
         };
@@ -427,29 +421,59 @@ impl NiceEguiApp for SummertimeEditor {
                     }
                 }
 
+                let mut requested_next_size = false;
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.add_space(9.0);
-                    let (out_knob_state, toggled_lock) = draw_footer(
+                    let footer = draw_footer(
                         ui,
                         &self.params.out_gain,
                         &mut self.out_knob,
                         lock_out,
+                        self.current_zoom,
                         &mut self.help_hover_t,
+                        &mut self.size_hover_t,
                         &setter,
                         dt,
                     );
-                    if toggled_lock {
+                    if footer.toggled_lock {
                         self.params.set_lock_out(!lock_out);
                     }
-                    if self.help_hover_t > 0.01 && self.help_hover_t < 0.99 {
+                    if footer.clicked_size {
+                        requested_next_size = true;
+                    }
+                    if (self.help_hover_t > 0.01 && self.help_hover_t < 0.99)
+                        || (self.size_hover_t > 0.01 && self.size_hover_t < 0.99)
+                    {
                         animating = true;
                     }
-                    interacting |= out_knob_state.interacting;
-                    animating |= out_knob_state.animating;
+                    interacting |= footer.out_knob.interacting;
+                    animating |= footer.out_knob.animating;
                     ui.add_space(9.0);
                     draw_subtle_rule(ui);
                 });
+
+                if requested_next_size {
+                    let next = next_ui_scale(self.current_zoom);
+                    self.params.set_ui_scale(next);
+                    self.target_zoom = next;
+                    self.current_zoom = next;
+                    ui.ctx().set_zoom_factor(next);
+                    let target_w = f64::from(WINDOW_SIZE.width * next);
+                    let target_h = f64::from(WINDOW_SIZE.height * next);
+                    let scale_factor = frame.baseview_window().scale_factor();
+                    let _ = frame
+                        .baseview_window()
+                        .resize(nice_plug_egui::baseview::WindowSize {
+                            logical: LogicalSize::new(target_w, target_h),
+                            physical: nice_plug::editor::dpi::PhysicalSize::new(
+                                (target_w * scale_factor).round() as u32,
+                                (target_h * scale_factor).round() as u32,
+                            ),
+                            scale_factor,
+                        });
+                    animating = true;
+                }
             });
 
         if !undo_pressed && !redo_pressed {
@@ -1452,25 +1476,61 @@ where
     changed
 }
 
+struct FooterOutput {
+    out_knob: KnobOutput,
+    toggled_lock: bool,
+    clicked_size: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_footer(
     ui: &mut egui::Ui,
     out_param: &FloatParam,
     out_knob: &mut KnobState,
     lock_out: bool,
+    current_scale: f32,
     help_hover_t: &mut f32,
+    size_hover_t: &mut f32,
     setter: &ParamSetter<'_>,
     dt: f32,
-) -> (KnobOutput, bool) {
+) -> FooterOutput {
     let mut out_result = KnobOutput {
         animating: false,
         interacting: false,
     };
     let mut toggled_lock = false;
+    let mut clicked_size = false;
 
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), OUT_KNOB_DIAMETER),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
+            let (lock_rect, lock_resp) =
+                ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+            if lock_resp.hovered() || lock_out {
+                ui.painter().rect_filled(
+                    lock_rect,
+                    egui::CornerRadius::same(5),
+                    if lock_out {
+                        ACCENT_WARMTH.0.gamma_multiply(0.25)
+                    } else {
+                        BG_CARD
+                    },
+                );
+            }
+            let lock_color = if lock_out {
+                ACCENT_WARMTH.1
+            } else if lock_resp.hovered() {
+                INK_PRIMARY
+            } else {
+                INK_SECONDARY
+            };
+            draw_lock_icon(ui.painter(), lock_rect.center(), lock_out, lock_color);
+            if lock_resp.clicked() {
+                toggled_lock = true;
+            }
+
+            ui.add_space(6.0);
             ui.add(
                 egui::Label::new(egui::RichText::new("out").size(12.0).color(INK_PRIMARY))
                     .selectable(false),
@@ -1502,39 +1562,97 @@ fn draw_footer(
                 INK_SECONDARY,
             );
 
-            ui.add_space(6.0);
-            let (lock_rect, lock_resp) =
-                ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-            if lock_resp.hovered() || lock_out {
-                ui.painter().rect_filled(
-                    lock_rect,
-                    egui::CornerRadius::same(5),
-                    if lock_out {
-                        ACCENT_WARMTH.0.gamma_multiply(0.25)
-                    } else {
-                        BG_CARD
-                    },
-                );
-            }
-            let lock_color = if lock_out {
-                ACCENT_WARMTH.1
-            } else if lock_resp.hovered() {
-                INK_PRIMARY
-            } else {
-                INK_SECONDARY
-            };
-            draw_lock_icon(ui.painter(), lock_rect.center(), lock_out, lock_color);
-            if lock_resp.clicked() {
-                toggled_lock = true;
-            }
-
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 draw_help_button(ui, help_hover_t, dt);
+                ui.add_space(6.0);
+                clicked_size = draw_size_button(ui, current_scale, size_hover_t, dt);
             });
         },
     );
 
-    (out_result, toggled_lock)
+    FooterOutput {
+        out_knob: out_result,
+        toggled_lock,
+        clicked_size,
+    }
+}
+
+fn draw_size_button(
+    ui: &mut egui::Ui,
+    current_scale: f32,
+    size_hover_t: &mut f32,
+    dt: f32,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    let target = if resp.hovered() { 1.0 } else { 0.0 };
+    *size_hover_t += (target - *size_hover_t) * (1.0 - (-dt * 14.0).exp());
+    if (*size_hover_t - target).abs() <= 1e-3 {
+        *size_hover_t = target;
+    }
+
+    let bg = lerp_color32(BG_CARD, TRACK_BG, *size_hover_t);
+    let border = lerp_color32(
+        INK_SECONDARY.gamma_multiply(0.55),
+        INK_PRIMARY,
+        *size_hover_t,
+    );
+    let icon_color = lerp_color32(INK_SECONDARY, INK_PRIMARY, *size_hover_t);
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::CornerRadius::same(5), bg);
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(5),
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let c = rect.center();
+    let d = 3.8 + 0.6 * *size_hover_t;
+    let stroke = egui::Stroke::new(1.15, icon_color);
+    // Diagonal expand arrows inside the button.
+    let tr = egui::pos2(c.x + d, c.y - d);
+    let bl = egui::pos2(c.x - d, c.y + d);
+    painter.line_segment([bl, tr], stroke);
+    painter.line_segment([tr, egui::pos2(tr.x - 3.0, tr.y)], stroke);
+    painter.line_segment([tr, egui::pos2(tr.x, tr.y + 3.0)], stroke);
+    painter.line_segment([bl, egui::pos2(bl.x + 3.0, bl.y)], stroke);
+    painter.line_segment([bl, egui::pos2(bl.x, bl.y - 3.0)], stroke);
+
+    if *size_hover_t > 0.05 {
+        let pct = (current_scale * 100.0).round() as u32;
+        let badge_pos = egui::pos2(rect.center().x, rect.top() - 12.0);
+        painter.text(
+            badge_pos,
+            egui::Align2::CENTER_CENTER,
+            format!("{pct}%"),
+            egui::FontId::monospace(9.5),
+            INK_SECONDARY.gamma_multiply(*size_hover_t),
+        );
+    }
+
+    resp.clicked()
+}
+
+fn lerp_color32(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t).round() as u8 };
+    egui::Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+fn next_ui_scale(current: f32) -> f32 {
+    let idx = SCALE_STEPS
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (**a - current).abs().total_cmp(&(**b - current).abs()))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    SCALE_STEPS[(idx + 1) % SCALE_STEPS.len()]
 }
 
 fn draw_lock_icon(painter: &egui::Painter, center: egui::Pos2, locked: bool, color: egui::Color32) {
@@ -1600,7 +1718,6 @@ fn draw_help_button(ui: &mut egui::Ui, help_hover_t: &mut f32, dt: f32) {
 
     let card_alpha = *help_hover_t;
     if card_alpha > 0.01 {
-        let card_pos = egui::pos2(rect.right() - 188.0, rect.top() - 126.0);
         let card_frame = egui::Frame::NONE
             .fill(BG_PAPER.gamma_multiply(card_alpha))
             .stroke(egui::Stroke::new(1.0, TRACK_BG.gamma_multiply(card_alpha)))
@@ -1615,7 +1732,7 @@ fn draw_help_button(ui: &mut egui::Ui, help_hover_t: &mut f32, dt: f32) {
 
         egui::Area::new(ui.make_persistent_id("help_card_area"))
             .order(egui::Order::Tooltip)
-            .fixed_pos(card_pos)
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
             .interactable(false)
             .show(ui.ctx(), |ui| {
                 card_frame.show(ui, |ui| {
@@ -1774,14 +1891,6 @@ struct PresetDisplay {
     exact_match: Option<usize>,
     exact_user_idx: Option<usize>,
     label: Cow<'static, str>,
-}
-
-fn snap_ui_scale(raw: f32) -> f32 {
-    SCALE_STEPS
-        .iter()
-        .copied()
-        .min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs()))
-        .unwrap_or(1.0)
 }
 
 fn params_match_preset(

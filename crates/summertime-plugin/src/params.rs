@@ -258,7 +258,7 @@ impl SummertimeHostParams {
     /// Reads the persisted UI scale clamped to supported steps.
     pub fn get_ui_scale(&self) -> f32 {
         let raw = self.ui_scale.lock().map(|g| *g).unwrap_or(1.0);
-        if raw.is_finite() && (0.70..=1.60).contains(&raw) {
+        if raw.is_finite() && (1.0..=1.55).contains(&raw) {
             raw
         } else {
             1.0
