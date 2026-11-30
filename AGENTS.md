@@ -4,78 +4,78 @@
 
 ## 1. ПРОДУКТ И СТЕК
 
-**`summertime`** - минималистичный lo-fi плагин (`warmth -> dust -> air -> wobble -> noise -> bloom -> out`) для Windows 11 (x64) в форматах **VST3 + CLAP**.
+**`summertime`** - минималистичный lo-fi плагин (`warmth -> dust -> air -> wobble -> noise -> bloom -> out`) для Windows 11 (x64) в форматах **VST3 + CLAP**, а также веб-демо (4-дорожечная мини-DAW на WASM + `AudioWorklet`) в каталоге `site/`.
 
 | Слой | Решение | Примечание |
 | --- | --- | --- |
 | Язык | Rust (stable) | Zero-alloc в `process()`, проверка через `assert_process_allocs` |
 | Плагин-фреймворк | `nice-plug` (`RustAudio/nice-plug`, Codeberg) | Активный форк `nih-plug`; фиксируется по commit hash в `Cargo.toml` |
-| GUI | `nice-plug-egui` (`egui::Painter`) | Окно `680x360`, строчный нейминг, умный repaint; `nih_plug_egui` не используется |
+| GUI | `nice-plug-egui` (`egui::Painter`) | Базовое окно `680x360`, 4 шага масштаба (`100%..150%`), умный repaint |
 | DSP-ядро | Самописный крейт `summertime-dsp` | Pure Rust без GUI/DAW-зависимостей и без `rill-lofi` |
+| Веб-демо | `summertime-wasm` + `site/` (`AudioWorklet`) | `wasm32-unknown-unknown`, zero-alloc, без внешних зависимостей |
 | Целевая DAW | FL Studio 2026 | `C:\Program Files\Image-Line\FL Studio 2026` |
-| Лицензия | MIT (цель) / GPLv3 (fallback) | VST 3.8 SDK под MIT; финал зависит от аудита крейтов в Слайсе 5 |
+| Лицензия | MIT | VST 3.8 SDK под MIT; аудит `Cargo.lock` в `THIRD-PARTY-LICENSES.txt` |
 
 Ключевые инженерные инварианты:
 
-- В `process()` запрещены аллокации, блокировки, I/O и паники.
+- В `process()` (включая `summertime-wasm`) запрещены аллокации, блокировки, I/O и паники.
 - Обязательна защита от денормалов: RAII-гард FTZ/DAZ (`core::arch::x86_64`) + явное зануление субнормалов в состояниях IIR/огибающей.
-- В MVP нет текстовых полей (`TextEdit`): пресеты переключаются только кнопками `← [ название пресета ▾ ] →`.
+- Раскладки каналов плагина: `2 -> 2` (Stereo), `1 -> 2` (Mono-to-Stereo) и `1 -> 1` (True Mono).
+- В GUI плагина нет текстовых полей (`TextEdit`): встроенные и пользовательские `.json` пресеты переключаются стрелками `←` / `→` или выпадающим списком.
 - Все непрерывные параметры хоста без грубого `step_size`, а из GUI обновляются атомарно: `begin_set_parameter -> set_parameter_normalized -> end_set_parameter`.
-- Кнопка `bypass` скрыта из UI; используется стандартный `BoolParam` с `.make_bypass()` для бесшовного байпаса средствами хоста.
+- Хостовый `bypass` скрыт из UI (`.make_bypass()`), а 6 модулей имеют собственные параметры `*_bypass` с переключением без щелчков.
 
-## 2. КАРТА ДОКУМЕНТАЦИИ И СЛАЙСОВ
+## 2. КАРТА ДОКУМЕНТАЦИИ И ПОСТРЕЛИЗНЫЙ ПРОЦЕСС
 
-Разработка идет последовательно по релизам и слайсам внутри них:
+Базовый MVP (`v0.1.0`) завершен; дальнейшее развитие ведется итеративно по релизам и слайсам:
 
-- [MAIN-SPEC.md](docs/MAIN-SPEC.md) - финальное ТЗ `v0.1.0`, параметры, DSP-тракт, UX/UI и свод рисков.
-- [ROADMAP.md](docs/ROADMAP.md) - дорожная карта пост-MVP релизов `v0.2.0` - `v0.4.0` (локальный файл, в `.gitignore`).
+- [MAIN-SPEC.md](docs/MAIN-SPEC.md) - базовое ТЗ `v0.1.0`, параметры, DSP-тракт, UX/UI и свод рисков.
+- [README.md](README.md) - актуальная пользовательская документация и инструкция по установке.
+- [CHANGELOG.md](CHANGELOG.md) - история изменений по версиям (`v0.1.0`, `v0.1.1`, `v0.2.0` и далее).
+- [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) - полный реестр лицензий шрифтов и всех крейтов из `Cargo.lock`.
+- `docs/ROADMAP.md` и `docs/slices/` - локальные планы релизов `v0.2.0` - `v0.4.0` (в `.gitignore`).
 
-Локальные планы слайсов в `docs/slices/` (в `.gitignore`):
+### ВЕРСИОНИРОВАНИЕ (SEMVER) И ВЕТКИ
 
-### РЕЛИЗ V0.1.0 (`DOCS/SLICES/SLICES-V0.1.0/`, ЗАВЕРШЕН)
+- Проект следует **SemVer (`MAJOR.MINOR.PATCH`)** в `Cargo.toml`, `CHANGELOG.md` и git-тегах `vX.Y.Z`:
+  - `PATCH` (`0.1.x`): исправления DSP, UI, сборки и стабильности без смены контракта параметров и формата состояния.
+  - `MINOR` (`0.x.0`): новая функциональность (раскладки каналов, UX, WASM/сайт, добавление параметров с безопасными дефолтами).
+  - `MAJOR` (`x.0.0`): ломающие изменения контракта параметров хоста, схемы пресетов или состояния DAW.
+- Ветка `main` всегда должна собираться и проходить весь CI (`ubuntu-checks` и `windows-bundle-validate`).
+- Новые задачи и слайсы ведутся в тематических ветках (`feat/*`, `fix/*`, `docs/*`, `ci/*`) или атомарными коммитами с обязательным прохождением локальных проверок до слияния в `main`.
 
-1. [SLICE-01-ENV-AND-DSP-CORE.md](docs/slices/slices-v0.1.0/SLICE-01-ENV-AND-DSP-CORE.md) - среда Rust, линтеры, `summertime-dsp`, CLI для `.wav`, unit-тесты DSP.
-2. [SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md](docs/slices/slices-v0.1.0/SLICE-02-PLUGIN-SHELL-AND-DAW-GATE.md) - каркас `nice-plug`, 20 параметров, сборка VST3/CLAP, gate в FL Studio 2026.
-3. [SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md](docs/slices/slices-v0.1.0/SLICE-03-CUSTOM-UI-AND-SMART-REPAINT.md) - кастомный UI `680x360`, 6 модулей (`macro` + `mode` + `mix`), `out`, пружина 60 fps, умный repaint, HiDPI.
-4. [SLICE-04-PRESETS-AND-PROFILING.md](docs/slices/slices-v0.1.0/SLICE-04-PRESETS-AND-PROFILING.md) - 10 встроенных пресетов, атомарный Undo, профилирование CPU `< 3%` и RAM `< 20` МБ.
-5. [SLICE-05-VALIDATION-AND-RELEASE.md](docs/slices/slices-v0.1.0/SLICE-05-VALIDATION-AND-RELEASE.md) - `clap-validator`, VST3 `validator`, аудит лицензий, `README.md`, `.zip`-релиз.
+### ОБРАТНАЯ СОВМЕСТИМОСТЬ (ПАРАМЕТРЫ, ПРЕСЕТЫ, СОСТОЯНИЕ DAW)
 
-### РЕЛИЗ V0.2.0 (`DOCS/SLICES/SLICES-V0.2.0/`)
+- Запрещено переименовывать `#[id = "..."]`, менять тип или сужать диапазон существующих параметров в `SummertimeHostParams` - это ломает автоматизацию и проекты DAW.
+- Новые параметры хоста допустимы только в режиме добавления со значением по умолчанию, сохраняющим прежнее звучание (например, `*_bypass = false`).
+- Поля состояния `#[persist = "..."]` (`lock_out`, `ui_scale`) должны сохранять свои ключи и иметь безопасный фолбэк при загрузке старых проектов.
+- Пользовательские `.json` пресеты версионируются полем `schema_version` (текущая: `1`); новые необязательные поля обязаны иметь `#[serde(default)]`, чтобы старые пресеты продолжали открываться без ошибок.
+- Встроенные пресеты `PRESETS` сохраняют корректную работу при загрузке старых проектов и не должны удаляться в рамках `MINOR`/`PATCH`.
 
-1. [SLICE-01-MONO-AND-CHANNEL-LAYOUTS.md](docs/slices/slices-v0.2.0/SLICE-01-MONO-AND-CHANNEL-LAYOUTS.md) - раскладки `1 -> 1` (True Mono), `1 -> 2` и `2 -> 2`.
-2. [SLICE-02-UX-PRESETS-BYPASS-AND-RESIZE.md](docs/slices/slices-v0.2.0/SLICE-02-UX-PRESETS-BYPASS-AND-RESIZE.md) - пользовательские пресеты `.json` (`rfd`), 6 `BoolParam` байпаса модулей, `lock out`, snap-ресайз, `Ctrl+Z`.
-3. [SLICE-03-SITE-AND-WASM-MINI-DAW.md](docs/slices/slices-v0.2.0/SLICE-03-SITE-AND-WASM-MINI-DAW.md) - оптимизация `site/`, `summertime-wasm` + `AudioWorklet`, 4-дорожечная мини-DAW с моками и загрузкой аудио.
-4. [SLICE-04-CI-LINTING-AND-AGENTS.md](docs/slices/slices-v0.2.0/SLICE-04-CI-LINTING-AND-AGENTS.md) - обновление `AGENTS.md`, линтеры `site/`, `.github/workflows/ci.yml` и `pages.yml`.
+### ЧЕКЛИСТ РЕЛИЗА
 
-### РЕЛИЗ V0.3.0 (`DOCS/SLICES/SLICES-V0.3.0/`)
+Перед созданием релизного тега `vX.Y.Z` и публикацией архива необходимо выполнить:
 
-1. [SLICE-01-CROSS-PLATFORM-MACOS-AND-LINUX.md](docs/slices/slices-v0.3.0/SLICE-01-CROSS-PLATFORM-MACOS-AND-LINUX.md) - ARM64 `FPCR` FTZ, macOS Universal, Linux x64 (`PKGBUILD`, `.deb`, тарбол).
-2. [SLICE-02-OS-INSTALLERS.md](docs/slices/slices-v0.3.0/SLICE-02-OS-INSTALLERS.md) - фасадные инсталляторы: Inno Setup `.exe`, macOS `.pkg`, Linux `install.sh`.
-3. [SLICE-03-STRESS-FUZZ-AND-EDGE-CASES.md](docs/slices/slices-v0.3.0/SLICE-03-STRESS-FUZZ-AND-EDGE-CASES.md) - частоты `8..384 kHz`, буферы `1..8192`, фаззинг `NaN`/`Inf`, 16+ инстансов.
-4. [SLICE-04-RELEASE-CI-CD-PIPELINE.md](docs/slices/slices-v0.3.0/SLICE-04-RELEASE-CI-CD-PIPELINE.md) - `.github/workflows/release.yml`, `cargo-deny`, `SHA256SUMS.txt`, draft GitHub Release.
-
-### РЕЛИЗ V0.4.0 (`DOCS/SLICES/SLICES-V0.4.0/`)
-
-1. [SLICE-01-IN-PLUGIN-UPDATE-CHECKER.md](docs/slices/slices-v0.4.0/SLICE-01-IN-PLUGIN-UPDATE-CHECKER.md) - ручная проверка обновлений по клику на `summertime` с предупреждением и жестким оффлайном по умолчанию.
-2. [SLICE-02-PACKAGE-MANAGERS-AND-SITE.md](docs/slices/slices-v0.4.0/SLICE-02-PACKAGE-MANAGERS-AND-SITE.md) - `winget`, `AUR`, `Homebrew Cask` и раздел поддержки/матрицы на `site/`.
-3. [SLICE-03-AUV2-WRAPPER-SPIKE.md](docs/slices/slices-v0.4.0/SLICE-03-AUV2-WRAPPER-SPIKE.md) - исследовательский spike по обертке `AUv2` через `clap-wrapper` (ADR).
-
-**Правило перехода:** переход к следующему слайсу запрещен, пока не пройдены все автоматические и ручные проверки (Gate) текущего слайса.
+1. Обновить версию в `Cargo.toml` (`[workspace.package]`), ссылки на релиз/архив и метаданные версии в `site/`.
+2. Актуализировать `CHANGELOG.md` (перенести изменения в раздел `[X.Y.Z] - ГГГГ-ММ-ДД` строго по фактическим коммитам).
+3. Провести аудит зависимостей в `Cargo.lock` (проверить совместимость всех лицензий с MIT) и синхронизировать `THIRD-PARTY-LICENSES.txt` с фактическим составом пакетов.
+4. Убедиться, что зеленые все проверки: Rust (`fmt`, `clippy`, `test`), WASM (`wasm32-unknown-unknown`), Markdown (`markdownlint-cli2`), фронтенд (`npm run lint`), бандл (`cargo xtask bundle summertime --release`), `clap-validator`, VST3 `validator -e` и ручной gate в DAW.
+5. Собрать релизный `.zip`-архив (`summertime.vst3`, `summertime.clap`, `LICENSE`, `THIRD-PARTY-LICENSES.txt`) и поставить тег `vX.Y.Z`.
 
 ## 3. СТИЛЬ КОДА, ДОКУМЕНТАЦИИ И ПРОСТОТА
 
-- **Минимальное достаточное решение:** без лишних оберток, трейтов «на вырост», фич вне ТЗ и преждевременных оптимизаций.
+- **Минимальное достаточное решение:** без лишних оберток, трейтов "на вырост", фич вне ТЗ и преждевременных оптимизаций.
 - **Документация:** все заголовки Markdown (`#` .. `####`) пишутся **КАПСОМ**, файлы в `docs/` именуются в `SCREAMING-KEBAB-CASE.md`. Только факты и конкретика.
 - **Правила оформления текста:**
   - **Тире:** запрещено использовать длинное тире (`—`) и среднее тире (`–`). Вместо них всегда используется дефис `-`.
   - **Кавычки:** запрещено использовать кавычки-ёлочки (`«` и `»`). Вместо них всегда используется прямая двойная кавычка `"`.
-- **Конфиги линтеров:** [rustfmt.toml](rustfmt.toml), [clippy.toml](clippy.toml), [.markdownlint-cli2.jsonc](.markdownlint-cli2.jsonc).
+- **Конфиги линтеров:** [rustfmt.toml](rustfmt.toml), [clippy.toml](clippy.toml), [.markdownlint-cli2.jsonc](.markdownlint-cli2.jsonc), [.htmlvalidate.json](.htmlvalidate.json), [.stylelintrc.json](.stylelintrc.json), [eslint.config.mjs](eslint.config.mjs).
 
 ## 4. ОБЯЗАТЕЛЬНАЯ ПРОВЕРКА ПЕРЕД КАЖДЫМ КОММИТОМ
 
-Перед выполнением `git commit` агент обязан привести код и Markdown в порядок и убедиться, что проверки зеленые:
+Перед выполнением `git commit` агент обязан привести код, фронтенд и Markdown в порядок и убедиться, что релевантные проверки зеленые:
 
-### ДЛЯ RUST-КОДА (НАЧИНАЯ СО СЛАЙСА 1)
+### ДЛЯ RUST-КОДА
 
 ```powershell
 cargo fmt --all
@@ -83,6 +83,22 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+### ДЛЯ WASM (SUMMERTIME-WASM)
+
+```powershell
+rustup target add wasm32-unknown-unknown
+cargo build -p summertime-wasm --target wasm32-unknown-unknown --release
+```
+
+### ДЛЯ ФРОНТЕНДА (SITE/)
+
+```powershell
+npm ci
+npm run lint
+```
+
+Скрипт `npm run lint` запускает проверки `html-validate`, `stylelint` и `eslint` для `site/`.
 
 ### ДЛЯ MARKDOWN (ПРИ ЛЮБОМ ИЗМЕНЕНИИ .MD)
 
@@ -101,7 +117,7 @@ npx --yes markdownlint-cli2 "**/*.md"
 
 - `<type>` - строчными латинскими буквами из таблицы 5.2.
 - `<scope>` - строчными латинскими буквами из таблицы 5.3.
-- `<описание>` - краткий результат на русском языке, строчными буквами (кроме имен крейтов, структур, файлов и аббревиатур: `VST3`, `CLAP`, `FL Studio`, `DSP`, `FTZ`, `egui`, `Smoother`), без точки в конце.
+- `<описание>` - краткий результат на русском языке, строчными буквами (кроме имен крейтов, структур, файлов и аббревиатур: `VST3`, `CLAP`, `FL Studio`, `DSP`, `FTZ`, `egui`, `Smoother`, `WASM`), без точки в конце.
 - Буква `ё` запрещена - строго `е` (`переключение`, `сглаживание`, `объем`, `завершен`).
 - Длина любой строки (заголовка и тела) - не более **72 символов**.
 - Формулировка как факт: `добавлен`, `реализован`, `исправлена`, `вынесены`, `настроен`.
@@ -111,12 +127,12 @@ npx --yes markdownlint-cli2 "**/*.md"
 
 | Тип | Назначение |
 | --- | --- |
-| `feat` | новая функциональность: DSP-модуль, параметр, виджет, пресет |
-| `fix` | исправление бага, падения, денормала, артефакта в DAW |
+| `feat` | новая функциональность: DSP-модуль, параметр, виджет, пресет, веб-демо |
+| `fix` | исправление бага, падения, денормала, артефакта в DAW или браузере |
 | `refactor` | изменение структуры кода без смены внешнего поведения |
 | `perf` | оптимизация CPU, RAM, repaint или SIMD/буферизации |
 | `test` | добавление или доработка unit/CLI/интеграционных тестов |
-| `docs` | `AGENTS.md`, `MAIN-SPEC.md`, `README.md`, спеки слайсов в `docs/` |
+| `docs` | `AGENTS.md`, `MAIN-SPEC.md`, `README.md`, `CHANGELOG.md`, `docs/` |
 | `style` | форматирование (`cargo fmt`, `markdownlint-cli2 --fix`) без правки логики |
 | `build` | `Cargo.toml`, `Cargo.lock`, бандлинг VST3/CLAP, `xtask` |
 | `ci` | GitHub Actions, локальные скрипты проверок и валидации |
@@ -127,7 +143,7 @@ npx --yes markdownlint-cli2 "**/*.md"
 | Scope | Назначение |
 | --- | --- |
 | `infra` | workspace, структура крейтов, конфиги сборки |
-| `lint` | `rustfmt.toml`, `clippy.toml`, `.markdownlint-cli2.jsonc` |
+| `lint` | конфиги линтеров Rust, Markdown и фронтенда |
 | `dsp` | общее ядро `summertime-dsp`, буферы, `Dry Delay`, FTZ/DAZ, CLI |
 | `warmth` | модуль сатурации (2x IIR) и авто-гейн |
 | `wobble` | модуль wow & flutter и дробная линия задержки |
@@ -136,13 +152,17 @@ npx --yes markdownlint-cli2 "**/*.md"
 | `noise` | процедурный генератор шума (`tape`, `vinyl`, `pink`, `muff`) |
 | `bloom` | модуль пространства (`room`, `hall`, `smile`, `shimmer`) |
 | `master` | `out`, `bypass`, защитный лимит |
-| `plugin` | интеграция `nice-plug`, экспорт VST3/CLAP, PDC, `assert_process_allocs` |
-| `params` | таблица из 20 параметров, сглаживание, Hint Bar форматтеры |
-| `presets` | таблица из 10 встроенных пресетов и атомарный сброс/выбор |
-| `ui` | окно `680x360`, `egui::Painter`, ручки, пружина, умный repaint, HiDPI |
+| `plugin` | интеграция `nice-plug`, раскладки, экспорт VST3/CLAP, PDC |
+| `params` | параметры хоста, сглаживание, Hint Bar форматтеры, `persist` |
+| `presets` | встроенные и пользовательские `.json` пресеты, сброс/выбор |
+| `ui` | окно `680x360`, `egui::Painter`, зум, `lock out`, умный repaint |
+| `site` | лендинг, 4-дорожечная мини-DAW, `AudioWorklet`, стили и ассеты `site/` |
+| `wasm` | крейт `summertime-wasm` и C ABI для `wasm32-unknown-unknown` |
+| `installer` | инсталляторы ОС (Inno Setup `.exe`, macOS `.pkg`, `install.sh`) |
+| `packaging` | пакетные менеджеры и дистрибуция (`winget`, `AUR`, `Homebrew`) |
 | `test` | тестовые сценарии, фикстуры, проверка валидаторов |
 | `docs` | вся документация проекта |
-| `ci` | пайплайны и скрипты прогона проверок |
+| `ci` | пайплайны GitHub Actions и скрипты прогона проверок |
 | `release` | аудит лицензий, `.zip`-бандл, финальная упаковка |
 | `sl-01` .. `sl-05` | закрытие или артефакты конкретного слайса |
 
@@ -155,7 +175,7 @@ npx --yes markdownlint-cli2 "**/*.md"
 - Агент выполняет `git commit` **самостоятельно** после каждого рабочего шага, где сборка, линтеры и тесты проходят.
 - Агент не предлагает текст коммита в чате вместо его выполнения (единственное исключение - прямой запрет пользователя на коммиты в текущей сессии).
 - В отчете пользователю перечисляются уже сделанные коммиты: короткий hash и заголовок.
-- Запрещено переписывать опубликованную историю (`--amend` на запушенных коммитах, `push --force`), коммитить `target/`, `*.vst3`, `*.clap`, `*.wav`, `.zip`, секреты.
+- Запрещено переписывать опубликованную историю (`--amend` на запушенных коммитах, `push --force`), коммитить `target/`, `*.vst3`, `*.clap`, `*.wav`, `.zip`, `node_modules/`, секреты.
 
 ### 5.5. ЭТАЛОННАЯ СТРУКТУРА И ПРИМЕРЫ
 
@@ -188,17 +208,16 @@ fix(dsp): добавлен ftz/daz гард для защиты от денор�
 ```
 
 ```text
-feat(plugin): подключен каркас nice-plug с экспортом vst3 и clap
+feat(wasm): добавлен крейт summertime-wasm для audioworklet
 
-- plugin: описаны 9 параметров и форматтеры для FL Studio Hint Bar
-- ui: добавлено базовое окно nice-plug-egui 580x340 для проверки gate
-- тесты и верификация: fl-01, fl-02 и fl-04 пройдены в FL Studio 2026
+- wasm: обернуты 4 инстанса SummertimeDsp без внешних зависимостей
+- тесты и верификация: wasm32-unknown-unknown release и тесты прошли
 ```
 
 ```text
-docs(sl-01): добавлена спецификация первого слайса разработки
+docs(docs): обновлен регламент и добавлен чеклист релиза
 
-- docs: описаны задачи dsp-ядра, тест-кейсы и gate перехода
+- docs: описаны SemVer, совместимость и проверки site/
 - тесты и верификация: markdownlint-cli2 завершился без ошибок
 ```
 
@@ -207,5 +226,5 @@ docs(sl-01): добавлена спецификация первого слай
 - Неинформативные заголовки (`fix`, `wip`, `update`, `правки`).
 - Точка в конце заголовка, заглавная первая буква описания, буква `ё`.
 - Строки длиннее 72 символов, кириллица в `<scope>` и именах символов/файлов.
-- Коммит с красным `clippy`, непройденным `cargo fmt --check` или ошибками `markdownlint-cli2`.
+- Коммит с красным `clippy`, непройденным `cargo fmt --check`, ошибками `npm run lint` или `markdownlint-cli2`.
 - Предложение сообщения коммита в тексте ответа вместо вызова `git commit`.
