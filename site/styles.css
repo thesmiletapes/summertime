@@ -356,7 +356,7 @@ p {
   position: absolute;
   bottom: calc(100% + var(--space-xs));
   left: 50%;
-  transform: translateX(-50%) translateX(var(--popover-shift, 0));
+  transform: translateX(-50%);
   width: min(290px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   padding: var(--space-sm);

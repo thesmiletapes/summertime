@@ -1048,7 +1048,7 @@
     const vw = document.documentElement.clientWidth;
     const maxW = Math.max(120, vw - margin * 2);
     popover.style.maxWidth = `${maxW}px`;
-    popover.style.setProperty("--popover-shift", "0px");
+    popover.style.marginLeft = "0px";
     popover.classList.remove("is-below");
     const rect = popover.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
@@ -1064,9 +1064,7 @@
     } else if (shift > 0) {
       shift = Math.min((vw - margin) - rect.right, Math.ceil(shift * 10) / 10);
     }
-    if (shift !== 0) {
-      popover.style.setProperty("--popover-shift", `${shift}px`);
-    }
+    popover.style.marginLeft = shift !== 0 ? `${shift}px` : "0px";
   }
 
   function clampOpenPopovers() {
@@ -1104,13 +1102,6 @@
         clampPopover(popover);
       }
     };
-
-    const observer = new MutationObserver(() => {
-      if (!popover.hidden) {
-        clampPopover(popover);
-      }
-    });
-    observer.observe(popover, { attributes: true, attributeFilter: ["hidden"] });
 
     wrap.addEventListener("mouseenter", () => {
       entry.hovered = true;
