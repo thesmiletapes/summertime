@@ -27,6 +27,7 @@ pub struct SummertimePlugin {
     params: Arc<SummertimeHostParams>,
     dsp: SummertimeDsp,
     sample_rate: f32,
+    is_mono_to_stereo: bool,
     telemetry: Arc<UiTelemetry>,
     editor_state: Arc<EguiEditorState>,
     repaint_notifier: RepaintNotifier,
@@ -38,6 +39,7 @@ impl Default for SummertimePlugin {
             params: Arc::new(SummertimeHostParams::default()),
             dsp: SummertimeDsp::new(),
             sample_rate: 48_000.0,
+            is_mono_to_stereo: false,
             telemetry: Arc::new(UiTelemetry::new()),
             editor_state: EguiEditorState::from_size(WINDOW_SIZE, 1.0),
             repaint_notifier: RepaintNotifier::new(),
@@ -93,11 +95,23 @@ impl Plugin for SummertimePlugin {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
-        main_input_channels: NonZeroU32::new(2),
-        main_output_channels: NonZeroU32::new(2),
-        ..AudioIOLayout::const_default()
-    }];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(1),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(1),
+            main_output_channels: NonZeroU32::new(1),
+            ..AudioIOLayout::const_default()
+        },
+    ];
 
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
@@ -130,11 +144,13 @@ impl Plugin for SummertimePlugin {
 
     fn activate(
         &mut self,
-        _audio_io_layout: &AudioIOLayout,
+        audio_io_layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
         context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.sample_rate = buffer_config.sample_rate.max(8_000.0);
+        self.is_mono_to_stereo = audio_io_layout.main_input_channels == NonZeroU32::new(1)
+            && audio_io_layout.main_output_channels == NonZeroU32::new(2);
         self.dsp
             .prepare(self.sample_rate, buffer_config.max_buffer_size as usize);
         self.dsp.snap_params(&self.params.to_dsp_params());
@@ -154,12 +170,19 @@ impl Plugin for SummertimePlugin {
         _context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let channels = buffer.as_slice();
-        if channels.len() < 2 {
+        if channels.is_empty() {
             return ProcessStatus::Normal;
         }
-        let (first, rest) = channels.split_at_mut(1);
         let dsp_params = self.params.to_dsp_params();
-        let telemetry = self.dsp.process(first[0], rest[0], &dsp_params);
+        let telemetry = if channels.len() == 1 {
+            self.dsp.process_mono(channels[0], &dsp_params)
+        } else {
+            let (first, rest) = channels.split_at_mut(1);
+            if self.is_mono_to_stereo {
+                rest[0].copy_from_slice(first[0]);
+            }
+            self.dsp.process(first[0], rest[0], &dsp_params)
+        };
         self.telemetry
             .record_block(telemetry.out_peak, telemetry.noise_activity);
         if self.editor_state.is_open()
@@ -182,7 +205,11 @@ impl ClapPlugin for SummertimePlugin {
         Some("https://github.com/thesmiletapes/summertime#readme");
     const CLAP_SUPPORT_URL: Option<&'static str> =
         Some("https://github.com/thesmiletapes/summertime/issues");
-    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Stereo];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Stereo,
+        ClapFeature::Mono,
+    ];
 }
 
 impl Vst3Plugin for SummertimePlugin {
