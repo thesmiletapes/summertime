@@ -24,6 +24,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-pages-wasm-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pages-wasm-
+
+      - name: Build WASM DSP
+        run: cargo build -p summertime-wasm --target wasm32-unknown-unknown --release
+
+      - name: Copy WASM to site assets
+        run: |
+          mkdir -p site/assets/wasm
+          cp target/wasm32-unknown-unknown/release/summertime_wasm.wasm site/assets/wasm/summertime.wasm
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

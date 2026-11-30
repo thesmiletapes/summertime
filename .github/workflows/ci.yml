@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ubuntu-checks:
+    name: Rust, WASM, Markdown and Site Lint (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio/GUI dev dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
+            libwayland-dev
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Add wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build summertime-wasm (release)
+        run: cargo build -p summertime-wasm --target wasm32-unknown-unknown --release
+
+      - name: Lint Markdown
+        run: npx --yes markdownlint-cli2 "**/*.md"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint site
+        run: npm run lint
+
+  windows-bundle-validate:
+    name: Bundle and Validate VST3/CLAP (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Bundle VST3 and CLAP
+        run: cargo xtask bundle summertime --release
+
+      - name: Cache clap-validator
+        id: cache-clap-validator
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/clap-validator.exe
+          key: ${{ runner.os }}-clap-validator-0.4.1
+
+      - name: Install clap-validator
+        if: steps.cache-clap-validator.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/free-audio/clap-validator.git --tag 0.4.1
+
+      - name: Validate CLAP bundle
+        run: clap-validator validate target/bundled/summertime.clap
+
+      - name: Cache Steinberg VST3 validator
+        id: cache-vst3-validator
+        uses: actions/cache@v4
+        with:
+          path: vst3sdk-validator
+          key: ${{ runner.os }}-vst3-validator-v3.8
+
+      - name: Build Steinberg VST3 validator
+        if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
+          cmake -S vst3sdk -B vst3sdk-build -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build vst3sdk-build --config Release --target validator
+          New-Item -ItemType Directory -Force -Path vst3sdk-validator | Out-Null
+          Copy-Item vst3sdk-build/bin/Release/validator.exe vst3sdk-validator/validator.exe -Force
+
+      - name: Validate VST3 bundle
+        shell: pwsh
+        run: .\vst3sdk-validator\validator.exe -e target/bundled/summertime.vst3
