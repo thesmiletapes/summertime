@@ -1,21 +1,19 @@
 <!-- markdownlint-disable MD041 -->
 <div align="center">
-
-<img src="docs/public/banner.png" alt="summertime" width="760" />
+  <img src="docs/public/banner.png" alt="summertime" width="760" />
 
 # SUMMERTIME
 
 Минималистичный lo-fi и цвето-обрабатывающий аудиоплагин для **Windows 11 (x64)**, **macOS (Universal)** и **Linux (x64)** в форматах **VST3** и **CLAP**, а также интерактивная 4-дорожечная мини-DAW в браузере на базе **WASM + AudioWorklet**.
 
-<a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-C97B53?style=flat-square&labelColor=4A4642" alt="Rust" /></a>
-<img src="https://img.shields.io/badge/format-VST3-B8864D?style=flat-square&labelColor=4A4642" alt="VST3" />
-<img src="https://img.shields.io/badge/format-CLAP-B8864D?style=flat-square&labelColor=4A4642" alt="CLAP" />
-<img src="https://img.shields.io/badge/web-WASM%20AudioWorklet-B8864D?style=flat-square&labelColor=4A4642" alt="WASM AudioWorklet" />
-<img src="https://img.shields.io/badge/framework-nice--plug-8C7A6B?style=flat-square&labelColor=4A4642" alt="nice-plug" />
-<img src="https://img.shields.io/badge/GUI-egui-8C7A6B?style=flat-square&labelColor=4A4642" alt="egui" />
-<img src="https://img.shields.io/badge/OS-Windows%2011%20%7C%20macOS%20%7C%20Linux-6E6A64?style=flat-square&labelColor=4A4642" alt="Windows 11 | macOS | Linux" />
-<a href="https://github.com/thesmiletapes/summertime/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B9E87?style=flat-square&labelColor=4A4642" alt="MIT License" /></a>
-
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-C97B53?style=flat-square&labelColor=4A4642" alt="Rust" /></a>
+  <img src="https://img.shields.io/badge/format-VST3-B8864D?style=flat-square&labelColor=4A4642" alt="VST3" />
+  <img src="https://img.shields.io/badge/format-CLAP-B8864D?style=flat-square&labelColor=4A4642" alt="CLAP" />
+  <img src="https://img.shields.io/badge/web-WASM%20AudioWorklet-B8864D?style=flat-square&labelColor=4A4642" alt="WASM AudioWorklet" />
+  <img src="https://img.shields.io/badge/framework-nice--plug-8C7A6B?style=flat-square&labelColor=4A4642" alt="nice-plug" />
+  <img src="https://img.shields.io/badge/GUI-egui-8C7A6B?style=flat-square&labelColor=4A4642" alt="egui" />
+  <img src="https://img.shields.io/badge/OS-Windows%2011%20%7C%20macOS%20%7C%20Linux-6E6A64?style=flat-square&labelColor=4A4642" alt="Windows 11 | macOS | Linux" />
+  <a href="https://github.com/thesmiletapes/summertime/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B9E87?style=flat-square&labelColor=4A4642" alt="MIT License" /></a>
 </div>
 
 <!-- markdownlint-enable MD041 -->
@@ -35,9 +33,7 @@
 Обработка поддерживается в конфигурациях `2 -> 2` (Stereo), `1 -> 2` (Mono-to-Stereo) и `1 -> 1` (True Mono) по фиксированному студийному пайплайну:
 
 <div align="center">
-
-<img src="docs/public/pipeline.png" alt="Схема аудиотракта summertime" width="720" />
-
+  <img src="docs/public/pipeline.png" alt="Схема аудиотракта summertime" width="720" />
 </div>
 
 - Каждый из 6 модулей имеет макро-ручку (`0% .. 100%`), переключатель характера `mode`, индивидуальный регулятор `mix` (`0% .. 100%`) и собственный мягкий байпас (клик по названию модуля, 26 параметров хоста).
@@ -65,9 +61,7 @@
 - **Undo / Redo:** `Ctrl+Z` для отмены и `Ctrl+Shift+Z` / `Ctrl+Y` для повтора жестов внутри редактора (до 64 шагов), плюс атомарный откат пресетов в DAW.
 
 <div align="center">
-
-<img src="docs/public/demo_lifecycle.gif" alt="Демонстрация интерфейса summertime и процедурных анимаций модулей" width="680" />
-
+  <img src="docs/public/demo_lifecycle.gif" alt="Демонстрация интерфейса summertime и процедурных анимаций модулей" width="680" />
 </div>
 
 ## ПРЕСЕТЫ (ВСТРОЕННЫЕ И ПОЛЬЗОВАТЕЛЬСКИЕ)
@@ -88,9 +82,7 @@
 - Переключатель `lock out` фиксирует значение выходного уровня `out` при переключении встроенных и пользовательских пресетов.
 
 <div align="center">
-
-<img src="docs/public/demo_presets.gif" alt="Переключение встроенных пресетов summertime" width="680" />
-
+  <img src="docs/public/demo_presets.gif" alt="Переключение встроенных пресетов summertime" width="680" />
 </div>
 
 ## УСТАНОВКА (WINDOWS 11 X64)
@@ -110,12 +102,12 @@ Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`c
 1. Скопируйте `summertime.vst3` в `~/Library/Audio/Plug-Ins/VST3/` и `summertime.clap` в `~/Library/Audio/Plug-Ins/CLAP/`.
 2. Снимите карантин macOS в терминале:
 
-```bash
-xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3
-xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap
-```
+    ```bash
+    xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3
+    xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap
+    ```
 
-1. Выполните повторное сканирование плагинов в вашей DAW.
+3. Выполните повторное сканирование плагинов в вашей DAW.
 
 ## УСТАНОВКА (LINUX X64)
 
