@@ -17,5 +17,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 summertime-dsp = { path = "../summertime-dsp" }
 
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+
 [lints]
 workspace = true

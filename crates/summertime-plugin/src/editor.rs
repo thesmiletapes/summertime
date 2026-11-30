@@ -69,7 +69,7 @@ pub struct SummertimeEditor {
     skipped_user_presets: usize,
     user_presets_dirty: Arc<AtomicBool>,
     current_zoom: f32,
-    target_zoom: f32,
+    has_resized: Option<Arc<AtomicBool>>,
     save_btn_alpha: f32,
     help_hover_t: f32,
     size_hover_t: f32,
@@ -82,6 +82,127 @@ struct OpenEditorState {
     _egui_ctx: egui::Context,
     gui_ctx: GuiContext,
     paper_texture: Option<egui::TextureHandle>,
+}
+
+impl SummertimeEditor {
+    /// Attaches the flag set once `baseview` delivers an initial `resized` event.
+    pub(crate) fn with_has_resized(mut self, has_resized: Arc<AtomicBool>) -> Self {
+        self.has_resized = Some(has_resized);
+        self
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win32_paint_guard {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    type Hwnd = *mut c_void;
+
+    const GWLP_WNDPROC: i32 = -4;
+    const WM_PAINT: u32 = 0x000F;
+    const WM_NCDESTROY: u32 = 0x0082;
+    const PROP_NAME: &[u16] = &[
+        b'S' as u16,
+        b'U' as u16,
+        b'M' as u16,
+        b'M' as u16,
+        b'E' as u16,
+        b'R' as u16,
+        b'T' as u16,
+        b'I' as u16,
+        b'M' as u16,
+        b'E' as u16,
+        b'_' as u16,
+        b'P' as u16,
+        b'R' as u16,
+        b'O' as u16,
+        b'C' as u16,
+        0,
+    ];
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, new_long: isize) -> isize;
+        fn CallWindowProcW(
+            prev_wnd_func: isize,
+            hwnd: Hwnd,
+            msg: u32,
+            wparam: usize,
+            lparam: isize,
+        ) -> isize;
+        fn DefWindowProcW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
+        fn ValidateRect(hwnd: Hwnd, rect: *const c_void) -> i32;
+        fn GetPropW(hwnd: Hwnd, name: *const u16) -> *mut c_void;
+        fn SetPropW(hwnd: Hwnd, name: *const u16, data: *mut c_void) -> i32;
+        fn RemovePropW(hwnd: Hwnd, name: *const u16) -> *mut c_void;
+    }
+
+    pub fn install(window: &nice_plug_egui::baseview::WindowContext) {
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = win32.hwnd.get() as Hwnd;
+        // SAFETY: `hwnd` is a live child window owned by `baseview` on the GUI thread.
+        unsafe {
+            if !GetPropW(hwnd, PROP_NAME.as_ptr()).is_null() {
+                return;
+            }
+            let self_proc = subclass_proc as *const () as isize;
+            let cur_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+            if cur_proc == 0 || cur_proc == self_proc {
+                return;
+            }
+            if SetPropW(hwnd, PROP_NAME.as_ptr(), cur_proc as *mut c_void) == 0 {
+                return;
+            }
+            if SetWindowLongPtrW(hwnd, GWLP_WNDPROC, self_proc) == 0 {
+                let _ = RemovePropW(hwnd, PROP_NAME.as_ptr());
+            }
+        }
+    }
+
+    unsafe extern "system" fn subclass_proc(
+        hwnd: Hwnd,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize {
+        // SAFETY: `PROP_NAME` was populated with the original `WNDPROC` when subclassed.
+        let orig_proc = unsafe { GetPropW(hwnd, PROP_NAME.as_ptr()) } as isize;
+        if orig_proc == 0 {
+            // SAFETY: Fallback when property is missing during teardown.
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
+        if msg == WM_NCDESTROY {
+            // SAFETY: Clean up our window property and restore `orig_proc` if still topmost.
+            unsafe {
+                let _ = RemovePropW(hwnd, PROP_NAME.as_ptr());
+                let self_proc = subclass_proc as *const () as isize;
+                if GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == self_proc {
+                    let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, orig_proc);
+                }
+                return CallWindowProcW(orig_proc, hwnd, msg, wparam, lparam);
+            }
+        }
+        // SAFETY: Forward window message to `baseview`'s original window procedure.
+        let res = unsafe { CallWindowProcW(orig_proc, hwnd, msg, wparam, lparam) };
+        if msg == WM_PAINT {
+            // SAFETY: `baseview` only validates `GetUpdateRect()`, which Windows clips to
+            // `parent_hwnd` while enlarging before the host grows its container. Clear the
+            // remaining invalid child area to prevent a `WM_PAINT` message-pump flood.
+            unsafe {
+                let _ = ValidateRect(hwnd, ptr::null());
+            }
+        }
+        res
+    }
 }
 
 struct ModuleUiState {
@@ -140,7 +261,7 @@ impl SummertimeEditor {
             skipped_user_presets,
             user_presets_dirty: Arc::new(AtomicBool::new(false)),
             current_zoom: scale,
-            target_zoom: scale,
+            has_resized: None,
             save_btn_alpha,
             help_hover_t: 0.0,
             size_hover_t: 0.0,
@@ -172,8 +293,11 @@ impl NiceEguiApp for SummertimeEditor {
         install_theme(&egui_ctx);
         let scale = self.params.get_ui_scale();
         self.current_zoom = scale;
-        self.target_zoom = scale;
-        egui_ctx.set_zoom_factor(scale);
+        if (egui_ctx.zoom_factor() - scale).abs() > 1e-4 {
+            egui_ctx.set_zoom_factor(scale);
+        }
+        #[cfg(target_os = "windows")]
+        win32_paint_guard::install(frame.baseview_window());
         frame.set_clear_color(BG_PAPER_RGBA);
         let (user_presets, skipped_user_presets) = load_user_presets();
         self.user_presets = user_presets;
@@ -186,10 +310,10 @@ impl NiceEguiApp for SummertimeEditor {
         Ok(())
     }
 
-    fn resized(&mut self, size: nice_plug_egui::baseview::WindowSize) {
-        let scale_w = size.logical.width as f32 / WINDOW_SIZE.width;
-        let scale_h = size.logical.height as f32 / WINDOW_SIZE.height;
-        self.target_zoom = scale_w.min(scale_h).clamp(1.0, 1.5);
+    fn resized(&mut self, _size: nice_plug_egui::baseview::WindowSize) {
+        if let Some(has_resized) = &self.has_resized {
+            has_resized.store(true, Ordering::Release);
+        }
     }
 
     fn editor_closed(&mut self) {
@@ -202,11 +326,6 @@ impl NiceEguiApp for SummertimeEditor {
         let Some(state) = self.open_state.as_mut() else {
             return;
         };
-
-        if (self.current_zoom - self.target_zoom).abs() > 1e-4 {
-            ui.ctx().set_zoom_factor(self.target_zoom);
-            self.current_zoom = self.target_zoom;
-        }
 
         if self.user_presets_dirty.swap(false, Ordering::AcqRel) {
             let (presets, skipped) = load_user_presets();
@@ -462,11 +581,8 @@ impl NiceEguiApp for SummertimeEditor {
                 if requested_next_size {
                     let next = next_ui_scale(self.current_zoom);
                     self.params.set_ui_scale(next);
-                    let ratio = next / self.current_zoom.max(0.5);
-                    ui.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                        WINDOW_SIZE.width * ratio,
-                        WINDOW_SIZE.height * ratio,
-                    )));
+                    self.current_zoom = next;
+                    ui.ctx().set_zoom_factor(next);
                 }
             });
 
@@ -2140,6 +2256,18 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn next_ui_scale_cycles_fixed_steps() {
+        let s1 = next_ui_scale(1.0);
+        assert!((s1 - 1.15).abs() < 1e-6);
+        let s2 = next_ui_scale(s1);
+        assert!((s2 - 1.3).abs() < 1e-6);
+        let s3 = next_ui_scale(s2);
+        assert!((s3 - 1.5).abs() < 1e-6);
+        let s4 = next_ui_scale(s3);
+        assert!((s4 - 1.0).abs() < 1e-6);
+    }
 
     #[derive(Debug, Clone, PartialEq)]
     enum ParamEvent {

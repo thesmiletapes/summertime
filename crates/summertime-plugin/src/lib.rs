@@ -6,8 +6,12 @@ mod ui_knob;
 mod ui_theme;
 mod user_presets;
 
+use std::error::Error;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use nice_plug::context::gui::GuiContext;
+use nice_plug::editor::{dpi::NativeSize, HostMethods, SpawnedEditor};
 use nice_plug::prelude::*;
 use nice_plug_egui::{
     create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, GlConfig, GraphicsConfig,
@@ -118,7 +122,7 @@ impl Plugin for SummertimePlugin {
 
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
-    type Editor = EguiEditor<SummertimeEditor>;
+    type Editor = SummertimePluginEditor;
     type SysExMessage = ();
     type BackgroundTask = ();
 
@@ -133,14 +137,9 @@ impl Plugin for SummertimePlugin {
             ..Default::default()
         };
         let scale = self.params.get_ui_scale();
-        self.editor_state = EguiEditorState::from_size(
-            nice_plug::editor::dpi::LogicalSize::new(
-                WINDOW_SIZE.width * scale,
-                WINDOW_SIZE.height * scale,
-            ),
-            1.0,
-        );
-        create_egui_editor(
+        self.editor_state = EguiEditorState::from_size(WINDOW_SIZE, scale);
+        let has_resized = Arc::new(AtomicBool::new(false));
+        let inner = create_egui_editor(
             self.editor_state.clone(),
             self.repaint_notifier.clone(),
             EguiNiceSettings::new()
@@ -149,8 +148,15 @@ impl Plugin for SummertimePlugin {
                     gl_config,
                     ..Default::default()
                 }),
-            SummertimeEditor::new(self.params.clone(), self.telemetry.clone()),
-        )
+            SummertimeEditor::new(self.params.clone(), self.telemetry.clone())
+                .with_has_resized(has_resized.clone()),
+        )?;
+        Some(SummertimePluginEditor {
+            inner,
+            params: self.params.clone(),
+            editor_state: self.editor_state.clone(),
+            has_resized,
+        })
     }
 
     fn activate(
@@ -206,6 +212,59 @@ impl Plugin for SummertimePlugin {
             self.sample_rate,
             self.dsp.latency_samples() as u32,
         )
+    }
+}
+
+/// Editor wrapper ensuring `Editor::size()` reflects persisted `ui_scale` before first `resized`.
+pub struct SummertimePluginEditor {
+    inner: EguiEditor<SummertimeEditor>,
+    params: Arc<SummertimeHostParams>,
+    editor_state: Arc<EguiEditorState>,
+    has_resized: Arc<AtomicBool>,
+}
+
+impl Editor for SummertimePluginEditor {
+    type Handle = <EguiEditor<SummertimeEditor> as Editor>::Handle;
+
+    fn spawn(
+        &self,
+        parent: Option<ParentWindowHandle>,
+        wait_for_parent: bool,
+        fallback_scale_factor: Option<f64>,
+        gui_context: GuiContext,
+        host: Option<HostMethods>,
+    ) -> Result<SpawnedEditor<Self::Handle>, Box<dyn Error>> {
+        self.inner.spawn(
+            parent,
+            wait_for_parent,
+            fallback_scale_factor,
+            gui_context,
+            host,
+        )
+    }
+
+    fn size(&self) -> NativeSize<u32> {
+        if self.has_resized.load(Ordering::Acquire) {
+            self.inner.size()
+        } else {
+            NativeSize::from_size(
+                self.editor_state.logical_size().into(),
+                f64::from(self.params.get_ui_scale()),
+            )
+        }
+    }
+
+    fn resize_hint(&self) -> ResizeHint {
+        self.inner.resize_hint()
+    }
+
+    fn track_info_updated(&self, info: TrackInfo) {
+        self.inner.track_info_updated(info);
+    }
+
+    unsafe fn assume_standalone_in_process(&self) {
+        // SAFETY: Forwards the same process-global invariants to `EguiEditor`.
+        unsafe { self.inner.assume_standalone_in_process() };
     }
 }
 
@@ -382,5 +441,22 @@ mod tests {
             SummertimePlugin::process_status(&bloom_only, 96_000.0, latency_96k),
             ProcessStatus::Tail(latency_96k + 268_800)
         );
+    }
+
+    #[test]
+    fn editor_size_tracks_persisted_scale_and_fixed_resize_hint() {
+        let mut plugin = SummertimePlugin::default();
+        let editor = plugin
+            .editor(AsyncExecutor::new(Arc::new(|_| {}), Arc::new(|_| {})))
+            .expect("editor wrapper should initialize");
+
+        assert!(!editor.resize_hint().can_resize);
+        let base_size: nice_plug::editor::dpi::Size =
+            nice_plug::editor::dpi::LogicalSize::new(680_u32, 360_u32).into();
+        assert_eq!(editor.size(), NativeSize::from_size(base_size, 1.0));
+
+        // Simulate host `setState` updating persisted `ui_scale` after `WrapperInner::new()`.
+        plugin.params.set_ui_scale(1.3);
+        assert_eq!(editor.size(), NativeSize::from_size(base_size, 1.3));
     }
 }
