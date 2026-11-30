@@ -1071,10 +1071,6 @@ p {
   max-width: 52ch;
 }
 
-#chain .media-figure figcaption {
-  max-width: none;
-}
-
 .media-figure {
   background-color: var(--color-paper);
   border: var(--border-subtle);
@@ -1097,6 +1093,10 @@ p {
   letter-spacing: -0.005em;
   color: var(--color-ink);
   max-width: 62ch;
+}
+
+#chain .media-figure figcaption {
+  max-width: none;
 }
 
 /* Modules table */
