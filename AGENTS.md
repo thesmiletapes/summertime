@@ -56,11 +56,11 @@
 
 Перед созданием релизного тега `vX.Y.Z` и публикацией архива необходимо выполнить:
 
-1. Обновить версию в `Cargo.toml` (`[workspace.package]`), ссылки на релиз/архив и метаданные версии в `site/`.
-2. Актуализировать `CHANGELOG.md` (перенести изменения в раздел `[X.Y.Z] - ГГГГ-ММ-ДД` строго по фактическим коммитам).
+1. Обновить версию в `Cargo.toml` (`[workspace.package].version = "X.Y.Z"`) - это единый источник правды для всех крейтов, `env!("CARGO_PKG_VERSION")` в плагине, инсталляторов и проверки тега `vX.Y.Z` в CI (до внедрения автоподстановки в `pages.yml` также актуализировать ссылки в `site/`).
+2. Актуализировать `docs/CHANGELOG.md`: перенести изменения в секцию `## [X.Y.Z] - ГГГГ-ММ-ДД` пользовательским языком без `UNRELEASED` (именно эта секция вырезается в GitHub Release над `Full Changelog`).
 3. Провести аудит зависимостей в `Cargo.lock` (проверить совместимость всех лицензий с MIT) и синхронизировать `THIRD-PARTY-LICENSES.txt` с фактическим составом пакетов.
 4. Убедиться, что зеленые все проверки: Rust (`fmt`, `clippy`, `test`), WASM (`wasm32-unknown-unknown`), Markdown (`markdownlint-cli2`), фронтенд (`npm run lint`), бандл (`cargo xtask bundle summertime --release`), `clap-validator`, VST3 `validator -e` и ручной gate в DAW.
-5. Собрать релизный `.zip`-архив (`summertime.vst3`, `summertime.clap`, `LICENSE`, `THIRD-PARTY-LICENSES.txt`) и поставить тег `vX.Y.Z`.
+5. Поставить тег `vX.Y.Z`, совпадающий с версией в `Cargo.toml` и `docs/CHANGELOG.md`, и проверить сгенерированный релиз и артефакты.
 
 ## 3. СТИЛЬ КОДА, ДОКУМЕНТАЦИИ И ПРОСТОТА
 

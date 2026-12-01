@@ -133,6 +133,18 @@ Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`c
 - [thesmiletapes](https://github.com/thesmiletapes) - автор и разработка
 <!-- - [bukabtw](https://github.com/bukabtw) - QA и тестирование в Ableton Live -->
 
+## ПОДДЕРЖАТЬ ПРОЕКТ
+
+`summertime` распространяется бесплатно с открытым исходным кодом под лицензией MIT. Если плагин помогает в работе над музыкой, добровольная поддержка поможет развивать DSP, кросс-платформенные сборки, тестирование в DAW и сертификаты подписи для macOS и Windows:
+
+- **Boosty:** [boosty.to/thesmiletapes](https://boosty.to/thesmiletapes)
+- **Telegram:** [@bedin_catalogue](https://t.me/bedin_catalogue)
+- **USDT (сеть TRON TRC-20):**
+
+```text
+TEmNeFxgz6QwSXFtHWwjvGsgjK5vSTVyWW
+```
+
 ## ЛИЦЕНЗИЯ
 
 Проект распространяется под лицензией [MIT](https://github.com/thesmiletapes/summertime/blob/main/LICENSE).
