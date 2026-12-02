@@ -1660,18 +1660,6 @@ fn draw_footer(
                 true,
             );
 
-            ui.add_space(6.0);
-            let readout = out_param.to_string().to_lowercase();
-            let (readout_rect, _) =
-                ui.allocate_exact_size(egui::vec2(52.0, 18.0), egui::Sense::hover());
-            ui.painter().text(
-                readout_rect.left_center(),
-                egui::Align2::LEFT_CENTER,
-                readout,
-                egui::FontId::monospace(11.5),
-                INK_SECONDARY,
-            );
-
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 draw_help_button(ui, help_hover_t, dt);
                 ui.add_space(6.0);
@@ -1700,45 +1688,74 @@ fn draw_size_button(
         *size_hover_t = target;
     }
 
-    let bg = lerp_color32(BG_CARD, TRACK_BG, *size_hover_t);
-    let border = lerp_color32(
-        INK_SECONDARY.gamma_multiply(0.55),
-        INK_PRIMARY,
-        *size_hover_t,
-    );
-    let icon_color = lerp_color32(INK_SECONDARY, INK_PRIMARY, *size_hover_t);
-
     let painter = ui.painter();
-    painter.rect_filled(rect, egui::CornerRadius::same(5), bg);
-    painter.rect_stroke(
-        rect,
-        egui::CornerRadius::same(5),
-        egui::Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
-
-    let c = rect.center();
-    let d = 3.8 + 0.6 * *size_hover_t;
-    let stroke = egui::Stroke::new(1.15, icon_color);
-    // Diagonal expand arrows inside the button.
-    let tr = egui::pos2(c.x + d, c.y - d);
-    let bl = egui::pos2(c.x - d, c.y + d);
-    painter.line_segment([bl, tr], stroke);
-    painter.line_segment([tr, egui::pos2(tr.x - 3.0, tr.y)], stroke);
-    painter.line_segment([tr, egui::pos2(tr.x, tr.y + 3.0)], stroke);
-    painter.line_segment([bl, egui::pos2(bl.x + 3.0, bl.y)], stroke);
-    painter.line_segment([bl, egui::pos2(bl.x, bl.y - 3.0)], stroke);
-
-    if *size_hover_t > 0.05 {
-        let pct = (current_scale * 100.0).round() as u32;
-        let badge_pos = egui::pos2(rect.center().x, rect.top() - 12.0);
-        painter.text(
-            badge_pos,
-            egui::Align2::CENTER_CENTER,
-            format!("{pct}%"),
-            egui::FontId::monospace(9.5),
-            INK_SECONDARY.gamma_multiply(*size_hover_t),
+    if *size_hover_t > 0.01 {
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(5),
+            BG_CARD.gamma_multiply(*size_hover_t),
         );
+    }
+
+    let icon_color = lerp_color32(INK_SECONDARY, INK_PRIMARY, *size_hover_t);
+    let stroke = egui::Stroke::new(1.15, icon_color);
+    let c = rect.center();
+    let r = 4.5;
+    let arm = 3.2;
+    let inner = 1.4;
+
+    // Fixed geometry prevents subpixel jitter during hover animation.
+    let tr = egui::pos2(c.x + r, c.y - r);
+    painter.line_segment([egui::pos2(tr.x - arm, tr.y), tr], stroke);
+    painter.line_segment([tr, egui::pos2(tr.x, tr.y + arm)], stroke);
+    painter.line_segment([egui::pos2(c.x + inner, c.y - inner), tr], stroke);
+
+    let bl = egui::pos2(c.x - r, c.y + r);
+    painter.line_segment([egui::pos2(bl.x + arm, bl.y), bl], stroke);
+    painter.line_segment([bl, egui::pos2(bl.x, bl.y - arm)], stroke);
+    painter.line_segment([egui::pos2(c.x - inner, c.y + inner), bl], stroke);
+
+    if *size_hover_t > 0.01 {
+        let alpha = *size_hover_t;
+        let pct = (current_scale * 100.0).round() as u32;
+        let pill_painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            ui.make_persistent_id("size_scale_pill"),
+        ));
+        let text_color = INK_PRIMARY.gamma_multiply(alpha);
+        let galley = pill_painter.layout_no_wrap(
+            format!("{pct}%"),
+            egui::FontId::monospace(11.0),
+            text_color,
+        );
+        let pill_size = galley.size() + egui::vec2(12.0, 6.0);
+        let pill_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                rect.left() - 6.0 - pill_size.x,
+                rect.center().y - pill_size.y * 0.5,
+            ),
+            pill_size,
+        );
+
+        pill_painter.rect_filled(
+            pill_rect.translate(egui::vec2(0.0, 1.5)),
+            5.0,
+            egui::Color32::from_rgba_unmultiplied(
+                INK_PRIMARY.r(),
+                INK_PRIMARY.g(),
+                INK_PRIMARY.b(),
+                (20.0 * alpha) as u8,
+            ),
+        );
+        pill_painter.rect(
+            pill_rect,
+            5.0,
+            BG_PAPER.gamma_multiply(alpha),
+            egui::Stroke::new(1.0, TRACK_BG.gamma_multiply(alpha)),
+            egui::StrokeKind::Outside,
+        );
+        let text_pos = pill_rect.center() - galley.size() * 0.5;
+        pill_painter.galley(text_pos, galley, text_color);
     }
 
     resp.clicked()
@@ -1810,20 +1827,18 @@ fn draw_help_button(ui: &mut egui::Ui, help_hover_t: &mut f32, dt: f32) {
 
     let icon_alpha = 1.0 - *help_hover_t;
     if icon_alpha > 0.01 {
+        let hover_mix = (*help_hover_t * 2.0).min(1.0);
         let painter = ui.painter();
-        painter.circle_filled(rect.center(), 9.5, BG_CARD.gamma_multiply(icon_alpha));
-        painter.circle_stroke(
-            rect.center(),
-            9.5,
-            egui::Stroke::new(1.0, INK_SECONDARY.gamma_multiply(0.55 * icon_alpha)),
-        );
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "?",
-            egui::FontId::proportional(11.0),
-            INK_PRIMARY.gamma_multiply(icon_alpha),
-        );
+        if hover_mix > 0.01 {
+            painter.rect_filled(
+                rect,
+                egui::CornerRadius::same(5),
+                BG_CARD.gamma_multiply(hover_mix * icon_alpha),
+            );
+        }
+        let icon_color =
+            lerp_color32(INK_SECONDARY, INK_PRIMARY, hover_mix).gamma_multiply(icon_alpha);
+        draw_help_glyph(painter, rect.center(), icon_color);
     }
 
     let card_alpha = *help_hover_t;
@@ -1882,6 +1897,28 @@ fn draw_help_button(ui: &mut egui::Ui, help_hover_t: &mut f32, dt: f32) {
                 });
             });
     }
+}
+
+fn draw_help_glyph(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.2, color);
+    let arc_center = egui::pos2(center.x, center.y - 2.3);
+    let radius = 2.4;
+    let start_angle = 1.05 * std::f32::consts::PI;
+    let end_angle = 2.28 * std::f32::consts::PI;
+    let steps = 10;
+    let mut pts = Vec::with_capacity(steps + 3);
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let angle = start_angle + (end_angle - start_angle) * t;
+        pts.push(egui::pos2(
+            arc_center.x + radius * angle.cos(),
+            arc_center.y + radius * angle.sin(),
+        ));
+    }
+    pts.push(egui::pos2(center.x, center.y + 0.3));
+    pts.push(egui::pos2(center.x, center.y + 1.8));
+    painter.add(egui::epaint::PathShape::line(pts, stroke));
+    painter.circle_filled(egui::pos2(center.x, center.y + 4.3), 0.85, color);
 }
 
 fn draw_delete_confirm_modal(ui: &mut egui::Ui, preset_name: &str) -> Option<bool> {
