@@ -3,6 +3,8 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: ["main"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -54,6 +56,100 @@ jobs:
           mkdir -p site/assets/media
           cp docs/public/pipeline.png site/assets/media/pipeline.png
           cp docs/public/demo_presets.webm site/assets/media/demo_presets.webm
+
+      - name: Inject latest release metadata into site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          node - <<'JS'
+          import fs from "node:fs";
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          const token = process.env.GITHUB_TOKEN;
+          const eventName = process.env.EVENT_NAME;
+          const eventTag = process.env.RELEASE_TAG;
+
+          const headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "summertime-pages-deploy",
+            ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+          };
+
+          const apiUrl = eventName === "release" && eventTag
+            ? `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(eventTag)}`
+            : `https://api.github.com/repos/${repo}/releases/latest`;
+
+          const res = await fetch(apiUrl, { headers });
+          if (!res.ok) {
+            console.log(`Skipping release metadata injection (${res.status} from ${apiUrl})`);
+            process.exit(0);
+          }
+
+          const release = await res.json();
+          const assets = Array.isArray(release.assets) ? release.assets : [];
+          const findAsset = (pred) => assets.find((a) => pred(a.name));
+
+          const shaAsset = findAsset((n) => n === "SHA256SUMS.txt");
+          if (!shaAsset) {
+            console.log(`Release ${release.tag_name} has no SHA256SUMS.txt; keeping static fallback`);
+            process.exit(0);
+          }
+
+          const shaRes = await fetch(shaAsset.url, {
+            headers: {
+              ...headers,
+              "Accept": "application/octet-stream",
+            },
+          });
+          if (!shaRes.ok) {
+            throw new Error(`Failed to fetch SHA256SUMS.txt: ${shaRes.status}`);
+          }
+          const shaText = (await shaRes.text()).trim();
+
+          const assetMap = {
+            "win-exe": findAsset((n) => n.endsWith("-windows-x64-setup.exe"))?.browser_download_url,
+            "win-zip": findAsset((n) => n.endsWith("-windows-x64.zip"))?.browser_download_url,
+            "mac-pkg": findAsset((n) => n.endsWith("-macos-universal.pkg"))?.browser_download_url,
+            "mac-zip": findAsset((n) => n.endsWith("-macos-universal.zip"))?.browser_download_url,
+            "linux-tar": findAsset((n) => /-linux-x86_64\.tar\.(zst|gz)$/.test(n))?.browser_download_url,
+            "linux-deb": findAsset((n) => n.endsWith("_amd64.deb"))?.browser_download_url,
+            "linux-pkgbuild": findAsset((n) => n === "PKGBUILD")?.browser_download_url,
+            "sha256": shaAsset.browser_download_url,
+          };
+
+          const escapeHtml = (s) => s
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;");
+
+          let html = fs.readFileSync("site/index.html", "utf8");
+
+          html = html.replaceAll(
+            /(<span[^>]*data-release-version[^>]*>)[^<]*(<\/span>)/g,
+            `$1${escapeHtml(release.tag_name)}$2`,
+          );
+
+          html = html.replaceAll(
+            /(<a[^>]*data-release-link="tag"[^>]*\bhref=")[^"]*(")/g,
+            `$1${escapeHtml(release.html_url)}$2`,
+          );
+
+          for (const [key, url] of Object.entries(assetMap)) {
+            if (!url) continue;
+            const re = new RegExp(`(<a[^>]*data-asset="${key}"[^>]*\\bhref=")[^"]*(")`, "g");
+            html = html.replaceAll(re, `$1${escapeHtml(url)}$2`);
+          }
+
+          html = html.replace(
+            /(<pre[^>]*id="release-sha256"[^>]*>)[\s\S]*?(<\/pre>)/,
+            `$1${escapeHtml(shaText)}$2`,
+          );
+
+          fs.writeFileSync("site/index.html", html, "utf8");
+          console.log(`Injected release metadata for ${release.tag_name} (${assets.length} assets)`);
+          JS
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
