@@ -21,6 +21,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
+UsedUserAreasWarning=no
 #if VER >= 0x06030000
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -107,7 +108,7 @@ begin
   while RunningDaws <> '' do
   begin
     Msg := 'Please close the following DAW application(s) before installing summertime:' +
-      #13#10 + #13#10 + RunningDaws + #13#10 + #13#10 +
+      Chr(13) + Chr(10) + Chr(13) + Chr(10) + RunningDaws + Chr(13) + Chr(10) + Chr(13) + Chr(10) +
       'Click Retry after closing them, or Cancel to abort installation.';
     if SuppressibleMsgBox(Msg, mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
     begin
@@ -130,7 +131,7 @@ begin
   while RunningDaws <> '' do
   begin
     Msg := 'Please close the following DAW application(s) before uninstalling summertime:' +
-      #13#10 + #13#10 + RunningDaws + #13#10 + #13#10 +
+      Chr(13) + Chr(10) + Chr(13) + Chr(10) + RunningDaws + Chr(13) + Chr(10) + Chr(13) + Chr(10) +
       'Click Retry after closing them, or Cancel to abort uninstallation.';
     if SuppressibleMsgBox(Msg, mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
     begin

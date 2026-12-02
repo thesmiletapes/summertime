@@ -33,7 +33,7 @@ install -Dm644 "$ROOT_DIR/THIRD-PARTY-LICENSES.txt" "$STAGE/$PKG_NAME/THIRD-PART
 mkdir -p "$OUT_DIR"
 if command -v zstd >/dev/null 2>&1; then
   OUT_FILE="$OUT_DIR/${PKG_NAME}.tar.zst"
-  tar -C "$STAGE" -cf - "$PKG_NAME" | zstd -19 -T0 -o "$OUT_FILE"
+  tar -C "$STAGE" -cf - "$PKG_NAME" | zstd -f -19 -T0 -o "$OUT_FILE"
 else
   OUT_FILE="$OUT_DIR/${PKG_NAME}.tar.gz"
   tar -C "$STAGE" -czf "$OUT_FILE" "$PKG_NAME"
