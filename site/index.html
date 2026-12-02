@@ -17,7 +17,7 @@
       <a class="wordmark" href="#top" aria-label="summertime наверх">summertime</a>
       <nav aria-label="Разделы страницы">
         <ul class="nav-links">
-          <li><a href="#chain">Тракт</a></li>
+          <li><a href="#chain">Цепочка</a></li>
           <li><a href="#presets">Пресеты</a></li>
           <li><a href="#install">Установка</a></li>
           <li><a href="https://github.com/thesmiletapes/summertime" target="_blank" rel="noopener noreferrer">GitHub</a></li>
@@ -31,21 +31,63 @@
       <div class="container hero-grid">
         <div class="hero-copy">
           <h1>Аналоговый характер в одном окне</h1>
-          <p class="hero-lede">Шесть модулей для ударных, клавишных, гитары, баса и мастера на Windows, macOS и Linux.</p>
+          <p class="hero-lede">Шесть модулей характера и пространства для сэмплов, инструментов и мастера.</p>
           <div class="hero-actions">
-            <a class="btn-primary" data-asset="win-exe" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64-setup.exe">Скачать для Windows</a>
-            <a class="btn-secondary" data-release-link="tag" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer">Релиз <span data-release-version>v0.3.0</span></a>
+            <div class="download-combo" data-download-combo="hero">
+              <div class="download-combo-split">
+                <a class="btn-primary download-combo-main" data-download-main data-asset="win-exe" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64-setup.exe"><span>Скачать для <span data-download-os>Windows</span> <span class="download-combo-ext" data-download-ext>(.exe)</span></span></a>
+                <button type="button" class="btn-primary download-combo-toggle" aria-label="Выбрать систему и формат установки" aria-expanded="false" aria-controls="download-menu-hero">
+                  <svg class="download-combo-chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="M2.5 4.5L6 8L9.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="download-combo-menu" id="download-menu-hero" hidden>
+                <div class="download-combo-group">Windows</div>
+                <a class="download-combo-item is-selected" data-asset="win-exe" data-os-group="windows" data-os-label="Windows" data-ext-label=".exe" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64-setup.exe">
+                  <span>Установщик .exe</span>
+                  <span class="download-combo-tag">рекомендуется</span>
+                </a>
+                <a class="download-combo-item" data-asset="win-zip" data-os-group="windows" data-os-label="Windows" data-ext-label=".zip" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64.zip">
+                  <span>Архив .zip</span>
+                  <span class="download-combo-tag">VST3 / CLAP</span>
+                </a>
+                <div class="download-combo-group">macOS</div>
+                <a class="download-combo-item" data-asset="mac-pkg" data-os-group="macos" data-os-label="macOS" data-ext-label=".pkg" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-macos-universal.pkg">
+                  <span>Установщик .pkg</span>
+                  <span class="download-combo-tag">Universal</span>
+                </a>
+                <a class="download-combo-item" data-asset="mac-zip" data-os-group="macos" data-os-label="macOS" data-ext-label=".zip" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-macos-universal.zip">
+                  <span>Архив .zip</span>
+                  <span class="download-combo-tag">VST3 / CLAP</span>
+                </a>
+                <div class="download-combo-group">Linux</div>
+                <a class="download-combo-item" data-asset="linux-tar" data-os-group="linux" data-os-label="Linux" data-ext-label=".tar.zst" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-linux-x86_64.tar.zst">
+                  <span>Архив .tar.zst</span>
+                  <span class="download-combo-tag">install.sh</span>
+                </a>
+                <a class="download-combo-item" data-asset="linux-deb" data-os-group="linux" data-os-label="Linux" data-ext-label=".deb" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime_0.3.0_amd64.deb">
+                  <span>Пакет .deb</span>
+                  <span class="download-combo-tag">Ubuntu / Debian</span>
+                </a>
+                <a class="download-combo-item" data-asset="linux-pkgbuild" data-os-group="linux" data-os-label="Linux" data-ext-label="PKGBUILD" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/PKGBUILD">
+                  <span>PKGBUILD</span>
+                  <span class="download-combo-tag">Arch Linux</span>
+                </a>
+              </div>
+            </div>
+            <a class="btn-secondary" data-release-link="tag" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer"><span>Релиз <span data-release-version>v0.3.0</span></span></a>
           </div>
           <p class="hero-meta">
             <span>Форматы VST3 и CLAP для Windows, macOS и Linux</span>
             <span class="info-wrap">
-              <button type="button" class="info-btn" aria-label="Технические характеристики релиза" aria-expanded="false" aria-controls="popover-hero">
+              <button type="button" class="info-btn" aria-label="Сведения о плагине" aria-expanded="false" aria-controls="popover-hero">
                 <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                   <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
                 </svg>
               </button>
-              <span class="info-popover" id="popover-hero" role="tooltip" hidden>Инсталлятор для Windows 11 x64 (VST3 и CLAP), 64-bit, открытый код на Rust под лицензией MIT.</span>
+              <span class="info-popover" id="popover-hero" role="tooltip" hidden>Бесплатный плагин для Windows, macOS и Linux с открытым исходным кодом под лицензией MIT.</span>
             </span>
           </p>
         </div>
@@ -310,6 +352,12 @@
               <div class="knob-stage-small">
                 <div class="knob-control knob-control-small" role="slider" tabindex="0" aria-label="Выходное усиление out" aria-valuemin="-18" aria-valuemax="12" aria-valuenow="0" data-param="out_gain_db" data-default="0.6">
                   <svg class="knob-svg" viewBox="0 0 34 34" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="out-knob-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#F28C6A"/>
+                        <stop offset="100%" stop-color="#4D96E0"/>
+                      </linearGradient>
+                    </defs>
                     <path class="knob-track-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
                     <path class="knob-val-arc" d="M 9.9 29.3 A 14.2 14.2 0 1 1 24.1 29.3"/>
                     <circle class="knob-cap" cx="17" cy="17" r="10.2"/>
@@ -337,7 +385,13 @@
 
               <button type="button" class="daw-bypass-btn" id="daw-bypass-btn" aria-pressed="false">bypass</button>
 
-              <span class="daw-status" id="daw-status" aria-live="polite">Выберите дорожку или нажмите Слушать</span>
+              <div class="daw-mode-switch" role="group" aria-label="Режим дорожек">
+                <button type="button" class="daw-mode-btn" id="daw-mode-preset" data-daw-mode="preset" aria-pressed="true">Сэмплы</button>
+                <button type="button" class="daw-mode-btn" id="daw-mode-custom" data-daw-mode="custom" aria-pressed="false">Свои файлы</button>
+              </div>
+
+              <span class="daw-status" id="daw-status" aria-live="polite" hidden></span>
+              <input type="file" id="daw-custom-file-input" accept=".wav,.mp3,audio/wav,audio/mpeg" hidden aria-label="Выбрать аудиофайл WAV или MP3">
             </div>
 
             <div class="daw-tracks" id="daw-tracks" role="group" aria-label="Дорожки"></div>
@@ -350,13 +404,12 @@
     <section class="band band-tinted" id="chain">
       <div class="container">
         <div class="section-head">
-          <h2>Фиксированный аудиотракт без аллокаций</h2>
-          <p>Стереосигнал идет через шесть модулей с авто-байпасом при нулевом значении и общим выходом с мягким лимитером.</p>
+          <h2>Шесть эффектов в одной цепочке</h2>
+          <p>Звук проходит через шесть последовательных модулей с мягким выходом и защитой от перегруза.</p>
         </div>
 
         <figure class="media-figure">
-          <img src="./assets/media/pipeline.png" alt="Схема аудиотракта summertime от входа до лимитера" width="1898" height="829">
-          <figcaption>Последовательность обработки в summertime-dsp: защита от денормалов FTZ/DAZ, задержка wobble компенсируется через PDC, хостовый bypass работает с кроссфейдом 25 мс.</figcaption>
+          <img src="./assets/media/pipeline.png" alt="Схема цепочки модулей summertime от входа до лимитера" width="1898" height="829">
         </figure>
 
         <div class="spec-table-wrap">
@@ -364,39 +417,39 @@
             <thead>
               <tr>
                 <th scope="col">Модуль</th>
-                <th scope="col">Обработка</th>
+                <th scope="col">Характер обработки</th>
                 <th scope="col">Режимы</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><span class="mod-tag"><span class="mod-swatch swatch-warmth" aria-hidden="true"></span>warmth</span></td>
-                <td>2x оверсэмплинг IIR, насыщение, красящий EQ и авто-гейн</td>
+                <td>Ленточная и ламповая сатурация, легкая компрессия и авто-громкость</td>
                 <td class="modes-cell">tape, tube, crunch</td>
               </tr>
               <tr>
                 <td><span class="mod-tag"><span class="mod-swatch swatch-dust" aria-hidden="true"></span>dust</span></td>
-                <td>Понижение частоты, mu-law квантование и пост-LPF</td>
+                <td>Зернистость винтажного сэмплера и мягкий срез резкого верха</td>
                 <td class="modes-cell">mpc, vinyl, lofi</td>
               </tr>
               <tr>
                 <td><span class="mod-tag"><span class="mod-swatch swatch-air" aria-hidden="true"></span>air</span></td>
-                <td>Динамический ВЧ-эксайтер или теплый резонансный фильтр</td>
+                <td>Воздушная яркость высоких частот или теплый аналоговый фильтр</td>
                 <td class="modes-cell">fresh, silk, muff</td>
               </tr>
               <tr>
                 <td><span class="mod-tag"><span class="mod-swatch swatch-wobble" aria-hidden="true"></span>wobble</span></td>
-                <td>Дробная линия задержки 5 мс без гребенчатого фильтра</td>
+                <td>Плавающий строй и детонация магнитной ленты (wow и flutter)</td>
                 <td class="modes-cell">wow, tape, warped</td>
               </tr>
               <tr>
                 <td><span class="mod-tag"><span class="mod-swatch swatch-noise" aria-hidden="true"></span>noise</span></td>
-                <td>Процедурный стерео-шум, синхронный с огибающей входа</td>
+                <td>Живой шум ленты и винила, подстраивающийся под динамику сигнала</td>
                 <td class="modes-cell">tape, vinyl, pink, muff</td>
               </tr>
               <tr>
                 <td><span class="mod-tag"><span class="mod-swatch swatch-bloom" aria-hidden="true"></span>bloom</span></td>
-                <td>Стерео FDN-реверберация, диффузия и октавный шиммер</td>
+                <td>Пространство комнаты, холла и мягкое октавное свечение</td>
                 <td class="modes-cell">room, hall, smile, shimmer</td>
               </tr>
             </tbody>
@@ -407,9 +460,8 @@
 
     <section class="band" id="presets">
       <div class="container">
-        <div class="section-head">
-          <h2>Десять пресетов для быстрого старта</h2>
-          <p>Готовые состояния сгруппированы по задачам микса и переключаются без щелчков с откатом через Undo.</p>
+        <div class="section-head section-head-single">
+          <h2>Пресеты для быстрого старта</h2>
         </div>
 
         <div class="presets-layout">
@@ -417,127 +469,123 @@
             <video loop muted playsinline width="1280" height="720" aria-hidden="true">
               <source src="./assets/media/demo_presets.webm" type="video/webm">
             </video>
-            <figcaption>Окно 680 на 360 в DAW: переключение пресетов и пружинный отклик ручек с частотой 60 кадров в секунду.</figcaption>
           </figure>
 
-          <dl class="preset-dl">
-            <div class="preset-dl-row">
-              <dt>init</dt>
-              <dd>default (clean)</dd>
-            </div>
-            <div class="preset-dl-row">
-              <dt>drum bus</dt>
-              <dd>dusty break, golden punch</dd>
-            </div>
-            <div class="preset-dl-row">
-              <dt>melodic</dt>
-              <dd>rhodes breeze, sunlit guitar, old cassette, vinyl rhodes</dd>
-            </div>
-            <div class="preset-dl-row">
-              <dt>bass</dt>
-              <dd>warm sub glue</dd>
-            </div>
-            <div class="preset-dl-row">
-              <dt>master</dt>
-              <dd>summer glue, air &amp; shine</dd>
-            </div>
-          </dl>
+          <div class="presets-col">
+            <p class="presets-lede">Готовые состояния сгруппированы по задачам микса и переключаются без щелчков с откатом через Undo. Также можно сохранять собственные пользовательские пресеты.</p>
+            <dl class="preset-dl">
+              <div class="preset-dl-row">
+                <dt>init</dt>
+                <dd>default (clean)</dd>
+              </div>
+              <div class="preset-dl-row">
+                <dt>drum bus</dt>
+                <dd>dusty break, golden punch</dd>
+              </div>
+              <div class="preset-dl-row">
+                <dt>melodic</dt>
+                <dd>rhodes breeze, sunlit guitar, old cassette, vinyl rhodes</dd>
+              </div>
+              <div class="preset-dl-row">
+                <dt>bass</dt>
+                <dd>warm sub glue</dd>
+              </div>
+              <div class="preset-dl-row">
+                <dt>master</dt>
+                <dd>summer glue, air &amp; shine</dd>
+              </div>
+            </dl>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="band band-tinted" id="install">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head section-head-single">
           <h2>Установка на Windows, macOS и Linux</h2>
-          <p>Плагин поддерживает форматы VST3 и CLAP в раскладках 2 -&gt; 2, 1 -&gt; 2 и 1 -&gt; 1.</p>
         </div>
 
         <div class="install-layout">
           <ol class="install-steps">
             <li>
-              <strong>Windows 11 x64:</strong> запустите установщик <span class="path-code">.exe</span> (выбор VST3/CLAP, проверка запущенных DAW) или скопируйте бандлы из архива в <span class="path-code">C:\Program Files\Common Files\VST3</span> и <span class="path-code">CLAP</span>.
+              <strong>Windows:</strong> запустите установщик <span class="path-code">.exe</span> или распакуйте архив <span class="path-code">.zip</span> в системные папки <span class="path-code">VST3</span> и <span class="path-code">CLAP</span>.
               <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Совет по настройке FPS в FL Studio" aria-expanded="false" aria-controls="popover-dpi">
+                <button type="button" class="info-btn" aria-label="Совет для FL Studio" aria-expanded="false" aria-controls="popover-dpi">
                   <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                     <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
                   </svg>
                 </button>
-                <span class="info-popover" id="popover-dpi" role="tooltip" hidden>Для FL Studio при просадке FPS окна отключите <span class="path-code">DPI aware</span> в Wrapper Settings.</span>
+                <span class="info-popover" id="popover-dpi" role="tooltip" hidden>В FL Studio при падении плавности интерфейса отключите <span class="path-code">DPI aware</span> в настройках обертки плагина.</span>
               </span>
             </li>
             <li>
-              <strong>macOS Universal:</strong> запустите пакет <span class="path-code">.pkg</span> для установки в <span class="path-code">/Library/Audio/Plug-Ins/</span> или скопируйте бандлы вручную и снимите карантин.
+              <strong>macOS:</strong> откройте установщик <span class="path-code">.pkg</span> или скопируйте файлы из <span class="path-code">.zip</span> в папку <span class="path-code">Audio/Plug-Ins</span>.
               <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Команда снятия карантина macOS" aria-expanded="false" aria-controls="popover-macos">
+                <button type="button" class="info-btn" aria-label="Снятие карантина macOS" aria-expanded="false" aria-controls="popover-macos">
                   <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                     <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
                   </svg>
                 </button>
-                <span class="info-popover" id="popover-macos" role="tooltip" hidden>При ручной установке ad-hoc подписанных Universal-бандлов выполните <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3</span> и <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap</span>.</span>
+                <span class="info-popover" id="popover-macos" role="tooltip" hidden>Если macOS блокирует плагин после ручного копирования, выполните в терминале <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3</span> и <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap</span>.</span>
               </span>
             </li>
             <li>
-              <strong>Linux x64:</strong> установите <span class="path-code">.deb</span>, соберите <span class="path-code">PKGBUILD</span> либо распакуйте <span class="path-code">.tar.zst</span>/<span class="path-code">.tar.gz</span> и запустите <span class="path-code">./install.sh</span>.
-              <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Способы установки на Linux" aria-expanded="false" aria-controls="popover-linux">
-                  <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-                    <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
-                  </svg>
-                </button>
-                <span class="info-popover" id="popover-linux" role="tooltip" hidden>Скрипт <span class="path-code">install.sh</span> ставит плагины в <span class="path-code">~/.vst3/</span> и <span class="path-code">~/.clap/</span> без <span class="path-code">sudo</span> и удаляет их по флагу <span class="path-code">--uninstall</span>; в <span class="path-code">packaging/linux/</span> также доступны <span class="path-code">PKGBUILD</span> и <span class="path-code">build-deb.sh</span>.</span>
-              </span>
+              <strong>Linux:</strong> установите пакет <span class="path-code">.deb</span>, соберите <span class="path-code">PKGBUILD</span> или распакуйте архив <span class="path-code">.tar.zst</span> и запустите <span class="path-code">./install.sh</span>.
             </li>
-            <li>Выполните повторное сканирование плагинов в вашей DAW.</li>
+            <li>Обновите список плагинов в вашей DAW.</li>
           </ol>
 
           <div class="install-box">
-            <a class="btn-primary" data-asset="win-exe" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64-setup.exe">Скачать summertime <span data-release-version>v0.3.0</span> (.exe)</a>
-            <ul class="install-downloads">
-              <li>
-                <strong>Windows x64:</strong>
-                <a data-asset="win-exe" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64-setup.exe">.exe инсталлятор</a>
-                <span aria-hidden="true">/</span>
-                <a data-asset="win-zip" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64.zip">.zip архив</a>
-              </li>
-              <li>
-                <strong>macOS Universal:</strong>
-                <a data-asset="mac-pkg" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-macos-universal.pkg">.pkg инсталлятор</a>
-                <span aria-hidden="true">/</span>
-                <a data-asset="mac-zip" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-macos-universal.zip">.zip архив</a>
-              </li>
-              <li>
-                <strong>Linux x64:</strong>
-                <a data-asset="linux-tar" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-linux-x86_64.tar.zst">.tar.zst</a>
-                <span aria-hidden="true">/</span>
-                <a data-asset="linux-deb" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime_0.3.0_amd64.deb">.deb</a>
-                <span aria-hidden="true">/</span>
-                <a data-asset="linux-pkgbuild" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/PKGBUILD">PKGBUILD</a>
-              </li>
-            </ul>
-            <p class="install-note">
-              Актуальный релиз <span data-release-version>v0.3.0</span> для Windows 11 x64, macOS Universal и Linux x64.
-              <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Состав архива и лицензия" aria-expanded="false" aria-controls="popover-archive">
-                  <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-                    <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
+            <div class="download-combo" data-download-combo="install">
+              <div class="download-combo-split">
+                <a class="btn-primary download-combo-main" data-download-main data-asset="win-exe" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64-setup.exe"><span>Скачать summertime <span data-release-version>v0.3.0</span> <span class="download-combo-ext" data-download-ext>(Windows · .exe)</span></span></a>
+                <button type="button" class="btn-primary download-combo-toggle" aria-label="Выбрать систему и формат установки" aria-expanded="false" aria-controls="download-menu-install">
+                  <svg class="download-combo-chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="M2.5 4.5L6 8L9.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
                 </button>
-                <span class="info-popover" id="popover-archive" role="tooltip" hidden>В каждом релизе: бандлы VST3 и CLAP, инсталляторы ОС, файл SHA256SUMS.txt и лицензия MIT.</span>
-              </span>
-            </p>
+              </div>
+              <div class="download-combo-menu" id="download-menu-install" hidden>
+                <div class="download-combo-group">Windows</div>
+                <a class="download-combo-item is-selected" data-asset="win-exe" data-os-group="windows" data-os-label="Windows" data-ext-label=".exe" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64-setup.exe">
+                  <span>Установщик .exe</span>
+                  <span class="download-combo-tag">рекомендуется</span>
+                </a>
+                <a class="download-combo-item" data-asset="win-zip" data-os-group="windows" data-os-label="Windows" data-ext-label=".zip" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-windows-x64.zip">
+                  <span>Архив .zip</span>
+                  <span class="download-combo-tag">VST3 / CLAP</span>
+                </a>
+                <div class="download-combo-group">macOS</div>
+                <a class="download-combo-item" data-asset="mac-pkg" data-os-group="macos" data-os-label="macOS" data-ext-label=".pkg" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-macos-universal.pkg">
+                  <span>Установщик .pkg</span>
+                  <span class="download-combo-tag">Universal</span>
+                </a>
+                <a class="download-combo-item" data-asset="mac-zip" data-os-group="macos" data-os-label="macOS" data-ext-label=".zip" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-macos-universal.zip">
+                  <span>Архив .zip</span>
+                  <span class="download-combo-tag">VST3 / CLAP</span>
+                </a>
+                <div class="download-combo-group">Linux</div>
+                <a class="download-combo-item" data-asset="linux-tar" data-os-group="linux" data-os-label="Linux" data-ext-label=".tar.zst" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-linux-x86_64.tar.zst">
+                  <span>Архив .tar.zst</span>
+                  <span class="download-combo-tag">install.sh</span>
+                </a>
+                <a class="download-combo-item" data-asset="linux-deb" data-os-group="linux" data-os-label="Linux" data-ext-label=".deb" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime_0.3.0_amd64.deb">
+                  <span>Пакет .deb</span>
+                  <span class="download-combo-tag">Ubuntu / Debian</span>
+                </a>
+                <a class="download-combo-item" data-asset="linux-pkgbuild" data-os-group="linux" data-os-label="Linux" data-ext-label="PKGBUILD" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/PKGBUILD">
+                  <span>PKGBUILD</span>
+                  <span class="download-combo-tag">Arch Linux</span>
+                </a>
+              </div>
+            </div>
+            <p class="install-note">Актуальный релиз <span data-release-version>v0.3.0</span> для Windows, macOS и Linux в форматах VST3 и CLAP.</p>
             <div class="install-actions">
               <a class="btn-secondary" data-release-link="tag" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer">Открыть заметки к релизу</a>
-              <a class="btn-secondary" data-asset="sha256" href="https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
             </div>
-            <details class="checksum-details">
-              <summary>Контрольные суммы SHA256</summary>
-              <pre class="checksum-pre" id="release-sha256">Контрольные суммы подставляются при публикации релиза - см. SHA256SUMS.txt.</pre>
-            </details>
           </div>
         </div>
       </div>
@@ -548,7 +596,7 @@
     <div class="container footer-row">
       <span class="wordmark">summertime</span>
       <div class="footer-links">
-        <span>Автор thesmiletapes</span>
+        <a href="https://github.com/thesmiletapes" target="_blank" rel="noopener noreferrer">Автор thesmiletapes</a>
         <a href="https://github.com/thesmiletapes/summertime/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Лицензия MIT</a>
         <a data-release-link="tag" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer">Релиз <span data-release-version>v0.3.0</span></a>
         <a href="https://github.com/thesmiletapes/summertime" target="_blank" rel="noopener noreferrer">Исходный код</a>

@@ -221,8 +221,11 @@
   const IDLE_CANVAS_INTERVAL_MS = 50;
   let isAudioPlaying = false;
   let globalBypass = false;
+  let dawMode = "preset";
   let activeTrackIdx = 0;
-  let tracks = [];
+  let presetTracks = [];
+  let customTracks = [];
+  let tracks = presetTracks;
   let audioCtx = null;
   let workletNode = null;
   let engineInitPromise = null;
@@ -320,6 +323,9 @@
   const dawPlayBtn = document.getElementById("daw-play-btn");
   const dawPlayLabel = document.getElementById("daw-play-label");
   const dawBypassBtn = document.getElementById("daw-bypass-btn");
+  const dawModePresetBtn = document.getElementById("daw-mode-preset");
+  const dawModeCustomBtn = document.getElementById("daw-mode-custom");
+  const dawCustomFileInput = document.getElementById("daw-custom-file-input");
   const dawStatusEl = document.getElementById("daw-status");
   const dawTracksEl = document.getElementById("daw-tracks");
   const dawErrorEl = document.getElementById("daw-error");
@@ -462,13 +468,6 @@
     });
   }
 
-  function syncTrackCardSub(trackIdx) {
-    const track = tracks[trackIdx];
-    if (!track || !track.subEl) return;
-    const presetLabel = track.presetIdx >= 0 ? PRESETS[track.presetIdx].name : "custom";
-    track.subEl.textContent = track.customName ? `${track.customName} · ${presetLabel}` : presetLabel;
-  }
-
   function commitParamChange(key, value) {
     state[key] = value;
     const track = tracks[activeTrackIdx];
@@ -489,7 +488,6 @@
     }
     if (tracks[activeTrackIdx]) {
       tracks[activeTrackIdx].presetIdx = matched;
-      syncTrackCardSub(activeTrackIdx);
     }
     if (presetMenuEl) {
       presetMenuEl.querySelectorAll(".preset-item").forEach((item) => {
@@ -1155,12 +1153,114 @@
     togglePresetMenu();
   });
 
+  const downloadCombos = Array.from(document.querySelectorAll("[data-download-combo]")).map((root) => ({
+    root,
+    mainLink: root.querySelector("[data-download-main]"),
+    osSpan: root.querySelector("[data-download-os]"),
+    extSpan: root.querySelector("[data-download-ext]"),
+    toggleBtn: root.querySelector(".download-combo-toggle"),
+    menu: root.querySelector(".download-combo-menu"),
+    items: Array.from(root.querySelectorAll(".download-combo-item")),
+    closeTimer: null
+  }));
+
+  function detectDefaultAssetKey() {
+    const plat = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "").toLowerCase();
+    if (plat.includes("mac")) return "mac-pkg";
+    if (plat.includes("linux") || plat.includes("x11")) return "linux-tar";
+    return "win-exe";
+  }
+
+  function setDownloadComboOpen(combo, open) {
+    if (!combo.menu || !combo.toggleBtn) return;
+    if (combo.closeTimer) {
+      clearTimeout(combo.closeTimer);
+      combo.closeTimer = null;
+    }
+    combo.toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      for (const other of downloadCombos) {
+        if (other !== combo) setDownloadComboOpen(other, false);
+      }
+      combo.menu.hidden = false;
+      if (reducedMotionQuery.matches) {
+        combo.menu.classList.add("is-open");
+      } else {
+        requestAnimationFrame(() => combo.menu.classList.add("is-open"));
+      }
+    } else {
+      combo.menu.classList.remove("is-open");
+      if (reducedMotionQuery.matches) {
+        combo.menu.hidden = true;
+      } else {
+        combo.closeTimer = setTimeout(() => {
+          if (!combo.menu.classList.contains("is-open")) {
+            combo.menu.hidden = true;
+          }
+          combo.closeTimer = null;
+        }, 220);
+      }
+    }
+  }
+
+  function closeAllDownloadCombos() {
+    for (const combo of downloadCombos) {
+      if (combo.menu && !combo.menu.hidden) {
+        setDownloadComboOpen(combo, false);
+      }
+    }
+  }
+
+  function syncDownloadCombos(assetKey) {
+    for (const combo of downloadCombos) {
+      const targetItem = combo.items.find((item) => item.dataset.asset === assetKey) || combo.items[0];
+      if (!targetItem) continue;
+      for (const item of combo.items) {
+        item.classList.toggle("is-selected", item === targetItem);
+      }
+      const osLabel = targetItem.dataset.osLabel || "Windows";
+      const extLabel = targetItem.dataset.extLabel || ".exe";
+      if (combo.mainLink) {
+        combo.mainLink.href = targetItem.href;
+        combo.mainLink.dataset.asset = targetItem.dataset.asset || assetKey;
+      }
+      if (combo.osSpan) {
+        combo.osSpan.textContent = osLabel;
+      }
+      if (combo.extSpan) {
+        const isHero = combo.root.dataset.downloadCombo === "hero";
+        combo.extSpan.textContent = isHero ? `(${extLabel})` : `(${osLabel} · ${extLabel})`;
+      }
+    }
+  }
+
+  for (const combo of downloadCombos) {
+    combo.toggleBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = combo.menu ? combo.menu.hidden || !combo.menu.classList.contains("is-open") : false;
+      setDownloadComboOpen(combo, willOpen);
+    });
+    for (const item of combo.items) {
+      item.addEventListener("click", () => {
+        if (item.dataset.asset) {
+          syncDownloadCombos(item.dataset.asset);
+        }
+        closeAllDownloadCombos();
+      });
+    }
+  }
+
+  syncDownloadCombos(detectDefaultAssetKey());
+
   document.addEventListener("click", (e) => {
     if (!presetMenuEl.hidden && !presetMenuEl.contains(e.target) && !presetDropdownBtn.contains(e.target)) {
       togglePresetMenu(false);
     }
     if (!e.target.closest(".info-wrap")) {
       closeAllPopovers(null);
+    }
+    if (!e.target.closest("[data-download-combo]")) {
+      closeAllDownloadCombos();
     }
   });
 
@@ -1169,6 +1269,13 @@
       if (!presetMenuEl.hidden) {
         togglePresetMenu(false);
         presetDropdownBtn.focus();
+      }
+      for (const combo of downloadCombos) {
+        if (combo.menu && !combo.menu.hidden) {
+          const wasInside = combo.root.contains(document.activeElement);
+          setDownloadComboOpen(combo, false);
+          if (wasInside) combo.toggleBtn?.focus();
+        }
       }
       for (const entry of popoverWraps) {
         if (!entry.popover.hidden) {
@@ -1185,7 +1292,9 @@
   });
 
   function setDawStatus(text) {
-    if (dawStatusEl) dawStatusEl.textContent = text;
+    if (!dawStatusEl) return;
+    dawStatusEl.textContent = text || "";
+    dawStatusEl.hidden = !text;
   }
 
   function showDawError(text) {
@@ -1196,6 +1305,15 @@
     } else {
       dawErrorEl.textContent = "";
       dawErrorEl.hidden = true;
+    }
+  }
+
+  function syncModeSwitchUI() {
+    if (dawModePresetBtn) {
+      dawModePresetBtn.setAttribute("aria-pressed", dawMode === "preset" ? "true" : "false");
+    }
+    if (dawModeCustomBtn) {
+      dawModeCustomBtn.setAttribute("aria-pressed", dawMode === "custom" ? "true" : "false");
     }
   }
 
@@ -1214,6 +1332,7 @@
       dawBypassBtn.setAttribute("aria-pressed", globalBypass ? "true" : "false");
     }
     rackEl.classList.toggle("is-bypassed", globalBypass);
+    syncModeSwitchUI();
   }
 
   async function validateAudioFilePreDecode(file) {
@@ -1289,9 +1408,15 @@
 
   function sendTrackBuffersToWorklet(trackIdx, left, right) {
     if (!workletNode) return;
+    if (!left || !right) {
+      workletNode.port.postMessage({ type: "load-track", track: trackIdx, left: null, right: null });
+      return;
+    }
+    const copyL = left.slice();
+    const copyR = right.slice();
     workletNode.port.postMessage(
-      { type: "load-track", track: trackIdx, left, right },
-      [left.buffer, right.buffer]
+      { type: "load-track", track: trackIdx, left: copyL, right: copyR },
+      [copyL.buffer, copyR.buffer]
     );
   }
 
@@ -1319,13 +1444,36 @@
     workletNode.port.postMessage({ type: "set-track-solo", track: trackIdx, solo: track.solo });
   }
 
+  function syncAllTracksToWorklet() {
+    if (!workletNode) return;
+    for (let i = 0; i < 4; i += 1) {
+      const track = tracks[i];
+      if (track) {
+        if (track.audio) {
+          sendTrackBuffersToWorklet(i, track.audio.left, track.audio.right);
+          track.decoded = true;
+        } else {
+          sendTrackBuffersToWorklet(i, null, null);
+          track.decoded = false;
+        }
+        sendAllTrackStateToWorklet(i);
+      } else {
+        sendTrackBuffersToWorklet(i, null, null);
+        workletNode.port.postMessage({ type: "set-track-mute", track: i, muted: false });
+        workletNode.port.postMessage({ type: "set-track-solo", track: i, solo: false });
+      }
+    }
+    workletNode.port.postMessage({ type: "set-active-track", track: activeTrackIdx });
+  }
+
   async function loadDefaultTrackLoop(trackIdx, ctx) {
-    const track = tracks[trackIdx];
-    if (!track || track.decoded) return;
-    if (track.pendingAudio) {
-      sendTrackBuffersToWorklet(trackIdx, track.pendingAudio.left, track.pendingAudio.right);
-      track.pendingAudio = null;
-      track.decoded = true;
+    const track = presetTracks[trackIdx];
+    if (!track) return;
+    if (track.audio) {
+      if (!track.decoded && dawMode === "preset") {
+        sendTrackBuffersToWorklet(trackIdx, track.audio.left, track.audio.right);
+        track.decoded = true;
+      }
       return;
     }
     const res = await fetch(track.file);
@@ -1333,14 +1481,34 @@
       throw new Error(`Не удалось загрузить ${track.label}`);
     }
     const buf = await res.arrayBuffer();
-    const { left, right } = await decodeAndPrepareArrayBuffer(ctx, buf);
-    sendTrackBuffersToWorklet(trackIdx, left, right);
-    track.decoded = true;
+    track.audio = await decodeAndPrepareArrayBuffer(ctx, buf);
+    if (dawMode === "preset") {
+      sendTrackBuffersToWorklet(trackIdx, track.audio.left, track.audio.right);
+      track.decoded = true;
+    }
   }
 
-  async function handleTrackFileUpload(trackIdx, file) {
-    const track = tracks[trackIdx];
-    if (!track) return;
+  function setDawMode(mode) {
+    dawMode = mode;
+    tracks = mode === "custom" ? customTracks : presetTracks;
+    activeTrackIdx = tracks.length > 0 ? Math.min(activeTrackIdx, tracks.length - 1) : 0;
+    syncModeSwitchUI();
+    renderTrackCards();
+    if (tracks.length > 0) {
+      selectTrack(activeTrackIdx);
+    }
+    if (workletNode) {
+      syncAllTracksToWorklet();
+      if (mode === "preset" && audioCtx) {
+        Promise.all(presetTracks.map((_, idx) => loadDefaultTrackLoop(idx, audioCtx))).catch((err) => {
+          showDawError(err instanceof Error ? err.message : String(err));
+        });
+      }
+    }
+  }
+
+  async function handleAddCustomFile(file) {
+    if (customTracks.length >= 4) return;
     showDawError("");
     try {
       await validateAudioFilePreDecode(file);
@@ -1351,20 +1519,54 @@
       const ctx = audioCtx || new AudioCtx();
       if (!audioCtx) audioCtx = ctx;
       const buf = await file.arrayBuffer();
-      const { left, right } = await decodeAndPrepareArrayBuffer(ctx, buf);
-      track.customName = file.name;
-      syncTrackCardSub(trackIdx);
+      const audioData = await decodeAndPrepareArrayBuffer(ctx, buf);
+      const newTrack = {
+        id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: file.name,
+        file: "",
+        defaultPreset: "default (clean)",
+        presetIdx: 0,
+        params: createTrackParams(0),
+        muted: false,
+        solo: false,
+        audio: audioData,
+        decoded: false,
+        cardEl: null,
+        selectBtn: null,
+        soloBtn: null
+      };
+      customTracks.push(newTrack);
+      dawMode = "custom";
+      tracks = customTracks;
+      activeTrackIdx = customTracks.length - 1;
+      syncModeSwitchUI();
+      renderTrackCards();
+      selectTrack(activeTrackIdx);
       if (workletNode) {
-        sendTrackBuffersToWorklet(trackIdx, left, right);
-        track.decoded = true;
-        track.pendingAudio = null;
-      } else {
-        track.pendingAudio = { left, right };
-        track.decoded = false;
+        syncAllTracksToWorklet();
       }
-      setDawStatus(`${track.label}: ${file.name}`);
     } catch (err) {
       showDawError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function removeCustomTrack(idx) {
+    if (dawMode !== "custom" || idx < 0 || idx >= customTracks.length) return;
+    showDawError("");
+    customTracks.splice(idx, 1);
+    if (customTracks.length === 0) {
+      setDawMode("preset");
+      return;
+    }
+    if (activeTrackIdx === idx) {
+      activeTrackIdx = Math.min(idx, customTracks.length - 1);
+    } else if (activeTrackIdx > idx) {
+      activeTrackIdx -= 1;
+    }
+    renderTrackCards();
+    selectTrack(activeTrackIdx);
+    if (workletNode) {
+      syncAllTracksToWorklet();
     }
   }
 
@@ -1378,7 +1580,7 @@
         throw new Error("AudioWorklet не поддерживается в этом браузере.");
       }
 
-      setDawStatus("Загрузка WASM и дорожек...");
+      setDawStatus("Загрузка...");
       if (!audioCtx) {
         audioCtx = new AudioCtx();
       }
@@ -1422,14 +1624,13 @@
       node.port.postMessage({ type: "init-wasm", wasmBytes }, [wasmBytes]);
       await readyPromise;
 
-      for (let i = 0; i < tracks.length; i += 1) {
-        sendAllTrackStateToWorklet(i);
-      }
-      node.port.postMessage({ type: "set-active-track", track: activeTrackIdx });
       node.port.postMessage({ type: "set-global-bypass", bypass: globalBypass });
+      syncAllTracksToWorklet();
 
-      await Promise.all(tracks.map((_, idx) => loadDefaultTrackLoop(idx, audioCtx)));
-      setDawStatus("Готово · 4 дорожки");
+      if (dawMode === "preset") {
+        await Promise.all(presetTracks.map((_, idx) => loadDefaultTrackLoop(idx, audioCtx)));
+      }
+      setDawStatus("");
       return true;
     })();
 
@@ -1451,6 +1652,9 @@
       card.className = "track-card";
       if (idx === activeTrackIdx) card.classList.add("is-active");
 
+      const head = document.createElement("div");
+      head.className = "track-card-head";
+
       const selectBtn = document.createElement("button");
       selectBtn.type = "button";
       selectBtn.className = "track-select";
@@ -1459,12 +1663,24 @@
       const nameEl = document.createElement("span");
       nameEl.className = "track-name";
       nameEl.textContent = track.label;
-
-      const subEl = document.createElement("span");
-      subEl.className = "track-sub";
+      nameEl.title = track.label;
       selectBtn.appendChild(nameEl);
-      selectBtn.appendChild(subEl);
       selectBtn.addEventListener("click", () => selectTrack(idx));
+      head.appendChild(selectBtn);
+
+      if (dawMode === "custom") {
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "track-remove";
+        removeBtn.setAttribute("aria-label", `Удалить дорожку ${track.label}`);
+        removeBtn.title = "Удалить дорожку";
+        removeBtn.innerHTML = "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M2 2L8 8M8 2L2 8\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg>";
+        removeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          removeCustomTrack(idx);
+        });
+        head.appendChild(removeBtn);
+      }
 
       const actions = document.createElement("div");
       actions.className = "track-actions";
@@ -1474,7 +1690,7 @@
       muteBtn.className = "track-btn track-mute";
       muteBtn.textContent = "M";
       muteBtn.setAttribute("aria-label", `Заглушить дорожку ${track.label}`);
-      muteBtn.setAttribute("aria-pressed", "false");
+      muteBtn.setAttribute("aria-pressed", track.muted ? "true" : "false");
       muteBtn.addEventListener("click", () => {
         track.muted = !track.muted;
         muteBtn.setAttribute("aria-pressed", track.muted ? "true" : "false");
@@ -1488,69 +1704,66 @@
       soloBtn.className = "track-btn track-solo";
       soloBtn.textContent = "S";
       soloBtn.setAttribute("aria-label", `Соло дорожки ${track.label}`);
-      soloBtn.setAttribute("aria-pressed", "false");
+      soloBtn.setAttribute("aria-pressed", track.solo ? "true" : "false");
       soloBtn.addEventListener("click", () => {
-        track.solo = !track.solo;
-        soloBtn.setAttribute("aria-pressed", track.solo ? "true" : "false");
-        if (workletNode) {
-          workletNode.port.postMessage({ type: "set-track-solo", track: idx, solo: track.solo });
-        }
-      });
-
-      const fileInput = document.createElement("input");
-      fileInput.type = "file";
-      fileInput.className = "track-file-input";
-      fileInput.accept = ".wav,.mp3,audio/wav,audio/mpeg";
-      fileInput.hidden = true;
-      fileInput.setAttribute("aria-label", `Выбрать аудио для ${track.label}`);
-      fileInput.addEventListener("change", () => {
-        const chosen = fileInput.files?.[0];
-        if (chosen) handleTrackFileUpload(idx, chosen);
-        fileInput.value = "";
-      });
-
-      const uploadBtn = document.createElement("button");
-      uploadBtn.type = "button";
-      uploadBtn.className = "track-btn track-upload";
-      uploadBtn.textContent = "+ файл";
-      uploadBtn.title = `Загрузить WAV/MP3 на ${track.label}`;
-      uploadBtn.setAttribute("aria-label", `Загрузить WAV или MP3 на дорожку ${track.label}`);
-      uploadBtn.addEventListener("click", () => fileInput.click());
-
-      card.addEventListener("dragenter", (e) => {
-        e.preventDefault();
-        card.classList.add("is-dragover");
-      });
-      card.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        card.classList.add("is-dragover");
-      });
-      card.addEventListener("dragleave", (e) => {
-        if (!card.contains(e.relatedTarget)) {
-          card.classList.remove("is-dragover");
-        }
-      });
-      card.addEventListener("drop", (e) => {
-        e.preventDefault();
-        card.classList.remove("is-dragover");
-        const dropped = e.dataTransfer?.files?.[0];
-        if (dropped) handleTrackFileUpload(idx, dropped);
+        const nextSolo = !track.solo;
+        tracks.forEach((t, otherIdx) => {
+          const val = otherIdx === idx ? nextSolo : false;
+          if (t.solo !== val) {
+            t.solo = val;
+            if (t.soloBtn) {
+              t.soloBtn.setAttribute("aria-pressed", val ? "true" : "false");
+            }
+            if (workletNode) {
+              workletNode.port.postMessage({ type: "set-track-solo", track: otherIdx, solo: val });
+            }
+          }
+        });
       });
 
       actions.appendChild(muteBtn);
       actions.appendChild(soloBtn);
-      actions.appendChild(uploadBtn);
-      actions.appendChild(fileInput);
 
-      card.appendChild(selectBtn);
+      card.appendChild(head);
       card.appendChild(actions);
       dawTracksEl.appendChild(card);
 
       track.cardEl = card;
       track.selectBtn = selectBtn;
-      track.subEl = subEl;
-      syncTrackCardSub(idx);
+      track.soloBtn = soloBtn;
     });
+
+    if (dawMode === "custom" && customTracks.length < 4) {
+      const ghostBtn = document.createElement("button");
+      ghostBtn.type = "button";
+      ghostBtn.className = "track-card-ghost";
+      ghostBtn.setAttribute("aria-label", "Добавить аудиодорожку");
+      ghostBtn.title = "Добавить аудиофайл (.wav или .mp3)";
+      ghostBtn.innerHTML = "<svg class=\"track-ghost-plus\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 5V19M5 12H19\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\"/></svg>";
+      ghostBtn.addEventListener("click", () => {
+        dawCustomFileInput?.click();
+      });
+      ghostBtn.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        ghostBtn.classList.add("is-dragover");
+      });
+      ghostBtn.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        ghostBtn.classList.add("is-dragover");
+      });
+      ghostBtn.addEventListener("dragleave", (e) => {
+        if (!ghostBtn.contains(e.relatedTarget)) {
+          ghostBtn.classList.remove("is-dragover");
+        }
+      });
+      ghostBtn.addEventListener("drop", (e) => {
+        e.preventDefault();
+        ghostBtn.classList.remove("is-dragover");
+        const dropped = e.dataTransfer?.files?.[0];
+        if (dropped) handleAddCustomFile(dropped);
+      });
+      dawTracksEl.appendChild(ghostBtn);
+    }
   }
 
   async function loadTracksManifest() {
@@ -1561,7 +1774,7 @@
       if (!data || !Array.isArray(data.tracks) || data.tracks.length === 0) {
         throw new Error("Пустой manifest.json дорожек");
       }
-      tracks = data.tracks.slice(0, 4).map((item) => {
+      presetTracks = data.tracks.slice(0, 4).map((item) => {
         const presetIdx = PRESETS.findIndex((p) => p.name === item.defaultPreset);
         const safePresetIdx = presetIdx >= 0 ? presetIdx : 0;
         return {
@@ -1573,14 +1786,14 @@
           params: createTrackParams(safePresetIdx),
           muted: false,
           solo: false,
-          customName: null,
-          pendingAudio: null,
+          audio: null,
           decoded: false,
           cardEl: null,
           selectBtn: null,
-          subEl: null
+          soloBtn: null
         };
       });
+      tracks = presetTracks;
       renderTrackCards();
       selectTrack(0);
     } catch (err) {
@@ -1588,6 +1801,29 @@
       showDawError(err instanceof Error ? err.message : String(err));
     }
   }
+
+  dawModePresetBtn?.addEventListener("click", () => {
+    if (dawMode !== "preset") {
+      setDawMode("preset");
+    }
+  });
+
+  dawModeCustomBtn?.addEventListener("click", () => {
+    if (dawMode === "custom") return;
+    if (customTracks.length > 0) {
+      setDawMode("custom");
+    } else {
+      dawCustomFileInput?.click();
+    }
+  });
+
+  dawCustomFileInput?.addEventListener("change", () => {
+    const chosen = dawCustomFileInput.files?.[0];
+    dawCustomFileInput.value = "";
+    if (chosen) {
+      handleAddCustomFile(chosen);
+    }
+  });
 
   dawPlayBtn?.addEventListener("click", async () => {
     showDawError("");
@@ -1600,7 +1836,7 @@
       }
       syncTransportUI();
       updateMeter();
-      setDawStatus("Пауза");
+      setDawStatus("");
       ensureLoop();
       return;
     }
@@ -1614,7 +1850,7 @@
       isAudioPlaying = true;
       workletNode.port.postMessage({ type: "set-playing", playing: true });
       syncTransportUI();
-      setDawStatus("Воспроизведение · 4 дорожки");
+      setDawStatus("");
       ensureLoop();
     } catch (err) {
       isAudioPlaying = false;
