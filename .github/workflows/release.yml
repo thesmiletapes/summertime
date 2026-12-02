@@ -1,0 +1,479 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional tag (e.g. v0.3.0) to verify version check in dry-run"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preflight:
+    name: Version, Changelog and License Audit
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Verify version and extract changelog
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys, tomllib
+          from pathlib import Path
+
+          cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = cargo["workspace"]["package"]["version"]
+
+          event_name = os.environ["GITHUB_EVENT_NAME"]
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          if event_name == "push":
+              tag = os.environ["GITHUB_REF_NAME"]
+          elif input_tag:
+              tag = input_tag
+          else:
+              tag = f"v{cargo_ver}"
+
+          m = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+          if not m:
+              sys.exit(f"error: invalid tag '{tag}', expected vX.Y.Z")
+          tag_ver = m.group(1)
+          if tag_ver != cargo_ver:
+              sys.exit(f"error: tag '{tag}' does not match Cargo.toml version '{cargo_ver}'")
+
+          changelog = Path("docs/CHANGELOG.md").read_text(encoding="utf-8")
+          header_re = re.compile(
+              rf"^## \[{re.escape(cargo_ver)}\] - (\d{{4}}-\d{{2}}-\d{{2}}|UNRELEASED)\s*$",
+              re.M,
+          )
+          hm = header_re.search(changelog)
+          if not hm:
+              sys.exit(f"error: section '## [{cargo_ver}]' not found in docs/CHANGELOG.md")
+          if hm.group(1) == "UNRELEASED":
+              sys.exit(f"error: docs/CHANGELOG.md section '## [{cargo_ver}]' is still UNRELEASED")
+
+          rest = changelog[hm.end():]
+          next_sec = re.search(r"^## \[", rest, re.M)
+          body = (rest[:next_sec.start()] if next_sec else rest).strip()
+          if not body:
+              sys.exit(f"error: docs/CHANGELOG.md section '## [{cargo_ver}]' is empty")
+
+          Path("release-notes.md").write_text(f"{body}\n", encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={cargo_ver}\n")
+              out.write(f"tag={tag}\n")
+          print(f"verified release {tag} ({cargo_ver}), notes length: {len(body)} chars")
+          PY
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Check third-party licenses (cargo-deny)
+        run: cargo deny check licenses
+
+      - name: Verify THIRD-PARTY-LICENSES.txt matches Cargo.lock
+        run: |
+          python3 - <<'PY'
+          import re, sys, tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          ws = {"summertime", "summertime-cli", "summertime-dsp", "summertime-wasm", "xtask"}
+          lock_pkgs = {(p["name"], p["version"]) for p in lock["package"] if p["name"] not in ws}
+
+          text = Path("THIRD-PARTY-LICENSES.txt").read_text(encoding="utf-8")
+          sec3 = text.split("3. COMPLETE RUST CRATE INVENTORY")[1]
+          listed = set(re.findall(r"^([A-Za-z0-9_-]+)\s+([^\s|]+)\s+\|", sec3, re.M))
+
+          missing = sorted(lock_pkgs - listed)
+          extra = sorted(listed - lock_pkgs)
+          if missing or extra:
+              if missing:
+                  print("missing in THIRD-PARTY-LICENSES.txt:", missing)
+              if extra:
+                  print("extra in THIRD-PARTY-LICENSES.txt:", extra)
+              sys.exit(1)
+          print(f"verified {len(lock_pkgs)} third-party crates in THIRD-PARTY-LICENSES.txt")
+          PY
+
+      - name: Upload extracted release notes
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  build-windows:
+    name: Build and Validate Windows x64
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Bundle VST3 and CLAP
+        run: cargo xtask bundle summertime --release
+
+      - name: Cache clap-validator
+        id: cache-clap-validator
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/clap-validator.exe
+          key: ${{ runner.os }}-clap-validator-0.4.1
+
+      - name: Install clap-validator
+        if: steps.cache-clap-validator.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/free-audio/clap-validator.git --tag 0.4.1
+
+      - name: Validate CLAP bundle
+        run: clap-validator validate target/bundled/summertime.clap
+
+      - name: Cache Steinberg VST3 validator
+        id: cache-vst3-validator
+        uses: actions/cache@v5
+        with:
+          path: vst3sdk-validator
+          key: ${{ runner.os }}-vst3-validator-v3.8
+
+      - name: Build Steinberg VST3 validator
+        if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
+          cmake -S vst3sdk -B vst3sdk-build -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build vst3sdk-build --config Release --target validator
+          New-Item -ItemType Directory -Force -Path vst3sdk-validator | Out-Null
+          Copy-Item vst3sdk-build/bin/Release/validator.exe vst3sdk-validator/validator.exe -Force
+
+      - name: Validate VST3 bundle
+        shell: pwsh
+        run: .\vst3sdk-validator\validator.exe -e target/bundled/summertime.vst3
+
+      - name: Package Windows ZIP and Inno Setup installer
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.preflight.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path target\dist | Out-Null
+          $stage = "target\stage-windows"
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse target\bundled\summertime.vst3 "$stage\summertime.vst3"
+          Copy-Item target\bundled\summertime.clap "$stage\summertime.clap"
+          Copy-Item LICENSE "$stage\LICENSE"
+          Copy-Item THIRD-PARTY-LICENSES.txt "$stage\THIRD-PARTY-LICENSES.txt"
+          $zip = "target\dist\summertime-$ver-windows-x64.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $iscc = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe",
+              "C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
+              "C:\Program Files\Inno Setup 7\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc -or -not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          & $iscc "/DAppVersion=$ver" packaging\windows\summertime.iss
+          $exe = "target\dist\summertime-$ver-windows-x64-setup.exe"
+          if (-not (Test-Path $exe)) { throw "Installer not found: $exe" }
+          Start-Process -FilePath $exe -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
+          if (-not (Test-Path "C:\Program Files\Common Files\VST3\summertime.vst3\Contents\x86_64-win\summertime.vst3")) { throw "VST3 not installed" }
+          if (-not (Test-Path "C:\Program Files\Common Files\CLAP\summertime.clap")) { throw "CLAP not installed" }
+          Start-Process -FilePath "C:\Program Files\thesmiletapes\summertime\unins000.exe" -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: dist-windows
+          path: target/dist/*
+
+  build-macos:
+    name: Build and Validate macOS Universal
+    needs: preflight
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Apple targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Bundle Universal VST3 and CLAP
+        run: cargo xtask universal-macos
+
+      - name: Verify Universal Mach-O binaries
+        run: |
+          file target/universal-macos/summertime.vst3/Contents/MacOS/summertime | grep -q "universal binary"
+          file target/universal-macos/summertime.clap/Contents/MacOS/summertime | grep -q "universal binary"
+
+      - name: Cache clap-validator
+        id: cache-clap-validator
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/clap-validator
+          key: ${{ runner.os }}-clap-validator-0.4.1
+
+      - name: Install clap-validator
+        if: steps.cache-clap-validator.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/free-audio/clap-validator.git --tag 0.4.1
+
+      - name: Validate CLAP bundle
+        run: clap-validator validate target/universal-macos/summertime.clap
+
+      - name: Cache Steinberg VST3 validator
+        id: cache-vst3-validator
+        uses: actions/cache@v5
+        with:
+          path: vst3sdk-validator
+          key: ${{ runner.os }}-vst3-validator-v3.8
+
+      - name: Build Steinberg VST3 validator
+        if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
+          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF
+          cmake --build vst3sdk-build --config Release --target validator
+          mkdir -p vst3sdk-validator
+          VALIDATOR_BIN=$(find vst3sdk-build/bin -name validator -type f | head -n 1)
+          cp "$VALIDATOR_BIN" vst3sdk-validator/validator
+
+      - name: Validate VST3 bundle
+        run: ./vst3sdk-validator/validator -e target/universal-macos/summertime.vst3
+
+      - name: Package macOS ZIP and .pkg installer
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          mkdir -p target/dist
+          STAGE="target/stage-macos"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          ditto target/universal-macos/summertime.vst3 "$STAGE/summertime.vst3"
+          ditto target/universal-macos/summertime.clap "$STAGE/summertime.clap"
+          cp LICENSE "$STAGE/LICENSE"
+          cp THIRD-PARTY-LICENSES.txt "$STAGE/THIRD-PARTY-LICENSES.txt"
+          ditto -c -k "$STAGE" "target/dist/summertime-${VER}-macos-universal.zip"
+
+          bash packaging/macos/build_pkg.sh "$VER"
+          PKG_FILE="target/dist/summertime-${VER}-macos-universal.pkg"
+          test -f "$PKG_FILE"
+          installer -pkginfo -pkg "$PKG_FILE"
+          sudo installer -pkg "$PKG_FILE" -target /
+          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/VST3/summertime.vst3"
+          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/CLAP/summertime.clap"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: dist-macos
+          path: target/dist/*
+
+  build-linux:
+    name: Build and Validate Linux x64
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Linux audio/GUI dev dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
+            libwayland-dev \
+            zstd
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Bundle VST3 and CLAP
+        run: cargo xtask bundle summertime --release
+
+      - name: Check shared library dependencies
+        run: |
+          ! ldd target/bundled/summertime.vst3/Contents/x86_64-linux/summertime.so | grep -q "not found"
+          ! ldd target/bundled/summertime.clap | grep -q "not found"
+
+      - name: Cache clap-validator
+        id: cache-clap-validator
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/clap-validator
+          key: ${{ runner.os }}-clap-validator-0.4.1
+
+      - name: Install clap-validator
+        if: steps.cache-clap-validator.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/free-audio/clap-validator.git --tag 0.4.1
+
+      - name: Validate CLAP bundle
+        run: clap-validator validate target/bundled/summertime.clap
+
+      - name: Cache Steinberg VST3 validator
+        id: cache-vst3-validator
+        uses: actions/cache@v5
+        with:
+          path: vst3sdk-validator
+          key: ${{ runner.os }}-vst3-validator-v3.8
+
+      - name: Build Steinberg VST3 validator
+        if: steps.cache-vst3-validator.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtkmm-3.0-dev
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
+          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_RUN_VST_VALIDATOR=OFF -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF
+          cmake --build vst3sdk-build --config Release --target validator
+          mkdir -p vst3sdk-validator
+          VALIDATOR_BIN=$(find vst3sdk-build/bin -name validator -type f | head -n 1)
+          cp "$VALIDATOR_BIN" vst3sdk-validator/validator
+
+      - name: Validate VST3 bundle
+        run: ./vst3sdk-validator/validator -e target/bundled/summertime.vst3
+
+      - name: Build Linux .deb and .tar.zst packages
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          bash packaging/linux/build-deb.sh "$VER"
+          bash packaging/linux/build-tar.sh "$VER"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: dist-linux
+          path: target/dist/*
+
+  release:
+    name: Finalize Checksums and Publish Release
+    needs: [preflight, build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download release notes
+        uses: actions/download-artifact@v5
+        with:
+          name: release-notes
+          path: .
+
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Update PKGBUILD and generate SHA256SUMS.txt
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          TAG="${{ needs.preflight.outputs.tag }}"
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            SRC_URL="https://github.com/${{ github.repository }}/archive/refs/tags/${TAG}.tar.gz"
+            for i in 1 2 3 4 5; do
+              if curl -fsSL "$SRC_URL" -o source.tar.gz; then
+                break
+              fi
+              sleep 3
+            done
+            test -s source.tar.gz
+          else
+            git archive --prefix="summertime-${VER}/" --format=tar.gz HEAD -o source.tar.gz
+          fi
+
+          SRC_SHA=$(sha256sum source.tar.gz | awk '{print $1}')
+          sed -e "s/^pkgver=.*/pkgver=${VER}/" \
+              -e "s/^sha256sums=.*/sha256sums=('${SRC_SHA}')/" \
+              packaging/linux/PKGBUILD > dist/PKGBUILD
+
+          (cd dist && rm -f SHA256SUMS.txt && sha256sum * | sort -k2 > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload combined dry-run release bundle
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-bundle-${{ needs.preflight.outputs.tag }}
+          path: |
+            dist/*
+            release-notes.md
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: release-notes.md
+          append_body: true
+          generate_release_notes: true
+          files: dist/*
+          draft: false
+          prerelease: ${{ contains(needs.preflight.outputs.tag, '-') }}

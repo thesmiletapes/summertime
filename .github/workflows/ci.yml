@@ -66,6 +66,14 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
 
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Check third-party licenses
+        run: cargo deny check licenses
+
       - name: Build summertime-wasm (release)
         run: cargo build -p summertime-wasm --target wasm32-unknown-unknown --release
 
