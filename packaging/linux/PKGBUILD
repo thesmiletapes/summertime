@@ -1,5 +1,5 @@
 pkgname=summertime
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Minimalist lo-fi VST3/CLAP audio plugin"
 arch=('x86_64')
