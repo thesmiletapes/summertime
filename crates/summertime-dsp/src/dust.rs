@@ -129,8 +129,8 @@ impl Dust {
         dust_mix: f32,
         mode: DustMode,
     ) -> [f32; 2] {
-        let d = dust.clamp(0.0, 1.0);
-        let mix = dust_mix.clamp(0.0, 1.0);
+        let d = sanitize_audio(dust).clamp(0.0, 1.0);
+        let mix = sanitize_audio(dust_mix).clamp(0.0, 1.0);
         if !self.prepare_active(d, mix, mode) {
             return input;
         }
@@ -158,8 +158,8 @@ impl Dust {
         dust_mix: f32,
         mode: DustMode,
     ) {
-        let d = dust.clamp(0.0, 1.0);
-        let mix = dust_mix.clamp(0.0, 1.0);
+        let d = sanitize_audio(dust).clamp(0.0, 1.0);
+        let mix = sanitize_audio(dust_mix).clamp(0.0, 1.0);
         if !self.prepare_active(d, mix, mode) {
             return;
         }

@@ -275,8 +275,8 @@ impl Warmth {
         warmth_mix: f32,
         mode: WarmthMode,
     ) -> [f32; 2] {
-        let w = warmth.clamp(0.0, 1.0);
-        let mix = warmth_mix.clamp(0.0, 1.0);
+        let w = sanitize_audio(warmth).clamp(0.0, 1.0);
+        let mix = sanitize_audio(warmth_mix).clamp(0.0, 1.0);
         if !self.prepare_active(w, mix, mode) {
             return input;
         }
@@ -291,8 +291,8 @@ impl Warmth {
         warmth_mix: f32,
         mode: WarmthMode,
     ) {
-        let w = warmth.clamp(0.0, 1.0);
-        let mix = warmth_mix.clamp(0.0, 1.0);
+        let w = sanitize_audio(warmth).clamp(0.0, 1.0);
+        let mix = sanitize_audio(warmth_mix).clamp(0.0, 1.0);
         if !self.prepare_active(w, mix, mode) {
             return;
         }

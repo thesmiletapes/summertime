@@ -1,7 +1,7 @@
 //! Wobble module: Catmull-Rom modulated delay line with multi-mode Wow, Flutter, and LPF sag.
 
 use crate::delay::StereoDelayLine;
-use crate::denormal::{fast_sin_turns, flush_subnormal};
+use crate::denormal::{fast_sin_turns, flush_subnormal, sanitize_audio};
 use crate::svf::{SvfCoeffs, TptSvf};
 
 /// Character mode for the tape wow and flutter modulator.
@@ -172,8 +172,8 @@ impl Wobble {
         wobble_mix: f32,
         mode: WobbleMode,
     ) -> [f32; 2] {
-        let w = wobble.clamp(0.0, 1.0);
-        let mix = wobble_mix.clamp(0.0, 1.0);
+        let w = sanitize_audio(wobble).clamp(0.0, 1.0);
+        let mix = sanitize_audio(wobble_mix).clamp(0.0, 1.0);
         if w <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
             self.delay.push(input);
             if self.was_active {
@@ -200,8 +200,8 @@ impl Wobble {
         wobble_mix: f32,
         mode: WobbleMode,
     ) {
-        let w = wobble.clamp(0.0, 1.0);
-        let mix = wobble_mix.clamp(0.0, 1.0);
+        let w = sanitize_audio(wobble).clamp(0.0, 1.0);
+        let mix = sanitize_audio(wobble_mix).clamp(0.0, 1.0);
         if w <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
             if self.was_active {
                 self.reset_modulation();

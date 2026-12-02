@@ -301,6 +301,7 @@ impl ParamSmoothers {
 /// Complete real-time safe stereo DSP processor for `summertime`.
 #[derive(Debug, Clone)]
 pub struct SummertimeDsp {
+    prepared_sample_rate: f32,
     dry_delay: StereoDelayLine,
     warmth: Warmth,
     dust: Dust,
@@ -315,6 +316,7 @@ impl SummertimeDsp {
     /// Creates an uninitialized DSP instance; call `prepare` before audio processing.
     pub fn new() -> Self {
         Self {
+            prepared_sample_rate: 0.0,
             dry_delay: StereoDelayLine::new(),
             warmth: Warmth::new(),
             dust: Dust::new(),
@@ -330,7 +332,16 @@ impl SummertimeDsp {
     ///
     /// Must be called outside the real-time audio thread (e.g., in `Plugin::initialize`).
     pub fn prepare(&mut self, sample_rate: f32, _max_block_size: usize) {
-        let sr = sample_rate.max(8000.0);
+        let sr = if sample_rate.is_finite() {
+            sample_rate.max(8000.0)
+        } else {
+            48_000.0
+        };
+        // Skip reallocation/reset when only `max_block_size` changes at the same rate.
+        if (self.prepared_sample_rate - sr).abs() < f32::EPSILON {
+            return;
+        }
+        self.prepared_sample_rate = sr;
         let latency = latency_samples_for_rate(sr);
         self.dry_delay.resize(latency + 16);
         self.warmth.prepare(sr);

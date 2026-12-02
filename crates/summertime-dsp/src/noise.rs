@@ -351,8 +351,8 @@ impl Noise {
         noise_mix: f32,
         mode: NoiseMode,
     ) -> ([f32; 2], f32) {
-        let amt = noise_amt.clamp(0.0, 1.0);
-        let mix = noise_mix.clamp(0.0, 1.0);
+        let amt = sanitize_audio(noise_amt).clamp(0.0, 1.0);
+        let mix = sanitize_audio(noise_mix).clamp(0.0, 1.0);
         if amt <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
             if self.was_active {
                 self.reset();
@@ -393,8 +393,8 @@ impl Noise {
         noise_mix: f32,
         mode: NoiseMode,
     ) -> f32 {
-        let amt = noise_amt.clamp(0.0, 1.0);
-        let mix = noise_mix.clamp(0.0, 1.0);
+        let amt = sanitize_audio(noise_amt).clamp(0.0, 1.0);
+        let mix = sanitize_audio(noise_mix).clamp(0.0, 1.0);
         if amt <= Self::BYPASS_THRESHOLD || mix <= Self::BYPASS_THRESHOLD {
             if self.was_active {
                 self.reset();
