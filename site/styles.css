@@ -1042,16 +1042,13 @@ p {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  width: 34px;
   min-height: 30px;
-  padding-inline: var(--space-sm);
+  padding: 0;
   border-radius: var(--radius-pill);
   border: var(--border-subtle);
   background-color: var(--color-paper-2);
   color: var(--color-ink-2);
-  font-family: var(--font-wordmark);
-  font-size: var(--text-xs);
-  font-weight: 500;
   transition:
     background-color var(--dur-short) var(--ease-out),
     color var(--dur-short) var(--ease-out),
@@ -1173,12 +1170,14 @@ p {
   border-color: var(--color-ink);
 }
 
-.track-card.is-solo-locked {
+.track-card.is-solo-locked,
+.track-card.is-muted {
   opacity: 0.48;
   cursor: default;
 }
 
-.track-card.is-solo-locked:hover {
+.track-card.is-solo-locked:hover,
+.track-card.is-muted:hover {
   border-color: var(--color-track);
 }
 
@@ -1198,7 +1197,8 @@ p {
   align-items: center;
 }
 
-.track-card.is-solo-locked .track-select {
+.track-card.is-solo-locked .track-select,
+.track-card.is-muted .track-select {
   cursor: default;
 }
 
@@ -1231,6 +1231,7 @@ p {
 .track-active-dot {
   width: 8px;
   height: 8px;
+  margin-right: 3px;
   border-radius: 50%;
   background-color: var(--color-track);
   flex-shrink: 0;
@@ -1732,10 +1733,6 @@ p {
 
   .daw-play-btn {
     min-width: 90px;
-    padding-inline: 10px;
-  }
-
-  .daw-bypass-btn {
     padding-inline: 10px;
   }
 

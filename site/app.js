@@ -586,11 +586,25 @@
   }
 
   function isActiveTrackMuted() {
-    return Boolean(tracks[activeTrackIdx]?.muted);
+    return tracks.length > 0 && (activeTrackIdx < 0 || Boolean(tracks[activeTrackIdx]?.muted));
   }
 
   function isRackLocked() {
     return globalBypass || isActiveTrackMuted();
+  }
+
+  function findNextAvailableTrack(fromIdx) {
+    const len = tracks.length;
+    if (len === 0) return -1;
+    const anySolo = tracks.some((t) => t.solo);
+    for (let step = 1; step <= len; step += 1) {
+      const candidate = (fromIdx + step + len) % len;
+      const t = tracks[candidate];
+      if (!t.muted && (!anySolo || t.solo)) {
+        return candidate;
+      }
+    }
+    return -1;
   }
 
   function syncTrackStatesUI() {
@@ -602,6 +616,7 @@
       if (t.cardEl) {
         t.cardEl.classList.toggle("is-active", isActive);
         t.cardEl.classList.toggle("is-solo-locked", soloLocked);
+        t.cardEl.classList.toggle("is-muted", t.muted);
         t.cardEl.classList.toggle("is-playing", audiblePlaying);
       }
       if (t.selectBtn) {
@@ -1303,15 +1318,7 @@
   }
 
   for (const combo of downloadCombos) {
-    combo.root.addEventListener("mouseenter", () => {
-      if (!hoverFineQuery.matches) return;
-      if (combo.hoverCloseTimer) {
-        clearTimeout(combo.hoverCloseTimer);
-        combo.hoverCloseTimer = null;
-      }
-      setDownloadComboOpen(combo, true);
-    });
-    combo.root.addEventListener("mouseleave", () => {
+    const scheduleClose = () => {
       if (!hoverFineQuery.matches) return;
       if (combo.hoverCloseTimer) {
         clearTimeout(combo.hoverCloseTimer);
@@ -1319,7 +1326,21 @@
       combo.hoverCloseTimer = setTimeout(() => {
         setDownloadComboOpen(combo, false);
       }, 220);
-    });
+    };
+    const openOnHover = () => {
+      if (!hoverFineQuery.matches) return;
+      if (combo.hoverCloseTimer) {
+        clearTimeout(combo.hoverCloseTimer);
+        combo.hoverCloseTimer = null;
+      }
+      setDownloadComboOpen(combo, true);
+    };
+
+    combo.toggleBtn?.addEventListener("mouseenter", openOnHover);
+    combo.toggleBtn?.addEventListener("mouseleave", scheduleClose);
+    combo.menu?.addEventListener("mouseenter", openOnHover);
+    combo.menu?.addEventListener("mouseleave", scheduleClose);
+
     combo.toggleBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       if (hoverFineQuery.matches) return;
@@ -1559,7 +1580,9 @@
         workletNode.port.postMessage({ type: "set-track-solo", track: i, solo: false });
       }
     }
-    workletNode.port.postMessage({ type: "set-active-track", track: activeTrackIdx });
+    if (activeTrackIdx >= 0) {
+      workletNode.port.postMessage({ type: "set-active-track", track: activeTrackIdx });
+    }
   }
 
   async function loadDefaultTrackLoop(trackIdx, ctx) {
@@ -1624,11 +1647,18 @@
   function setDawMode(mode) {
     dawMode = mode;
     tracks = mode === "custom" ? customTracks : presetTracks;
-    activeTrackIdx = tracks.length > 0 ? Math.min(activeTrackIdx, tracks.length - 1) : 0;
+    const preferred = (activeTrackIdx >= 0 && activeTrackIdx < tracks.length && !tracks[activeTrackIdx].muted)
+      ? activeTrackIdx
+      : findNextAvailableTrack(-1);
+    activeTrackIdx = preferred;
     syncModeSwitchUI();
     renderTrackCards();
-    if (tracks.length > 0) {
+    if (activeTrackIdx >= 0) {
       selectTrack(activeTrackIdx);
+    } else {
+      syncTrackStatesUI();
+      updateMeter();
+      ensureLoop();
     }
     if (workletNode) {
       syncAllTracksToWorklet();
@@ -1693,12 +1723,18 @@
       return;
     }
     if (activeTrackIdx === idx) {
-      activeTrackIdx = Math.min(idx, customTracks.length - 1);
+      activeTrackIdx = findNextAvailableTrack(idx - 1);
     } else if (activeTrackIdx > idx) {
       activeTrackIdx -= 1;
     }
     renderTrackCards();
-    selectTrack(activeTrackIdx);
+    if (activeTrackIdx >= 0) {
+      selectTrack(activeTrackIdx);
+    } else {
+      syncTrackStatesUI();
+      updateMeter();
+      ensureLoop();
+    }
     if (workletNode) {
       syncAllTracksToWorklet();
     }
@@ -1796,7 +1832,7 @@
       const card = document.createElement("div");
       card.className = "track-card";
       if (idx === activeTrackIdx) card.classList.add("is-active");
-      const canSelectCard = () => !tracks.some((t) => t.solo) || track.solo;
+      const canSelectCard = () => !track.muted && (!tracks.some((t) => t.solo) || track.solo);
       card.addEventListener("click", (e) => {
         if (e.target.closest(".track-btn, .track-remove, .track-select")) return;
         if (!canSelectCard()) return;
@@ -1859,6 +1895,17 @@
         if (workletNode) {
           workletNode.port.postMessage({ type: "set-track-mute", track: idx, muted: track.muted });
           workletNode.port.postMessage({ type: "set-track-solo", track: idx, solo: track.solo });
+        }
+        if (track.muted && idx === activeTrackIdx) {
+          const nextIdx = findNextAvailableTrack(idx);
+          if (nextIdx >= 0) {
+            selectTrack(nextIdx);
+            return;
+          }
+          activeTrackIdx = -1;
+        } else if (!track.muted && activeTrackIdx < 0) {
+          selectTrack(idx);
+          return;
         }
         syncTrackStatesUI();
         updateMeter();
