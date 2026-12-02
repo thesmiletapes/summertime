@@ -138,6 +138,27 @@ jobs:
         shell: pwsh
         run: .\vst3sdk-validator\validator.exe -e target/bundled/summertime.vst3
 
+      - name: Build and test Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          & $iscc "/DAppVersion=$ver" packaging\windows\summertime.iss
+          $exe = "target\dist\summertime-$ver-windows-x64-setup.exe"
+          if (-not (Test-Path $exe)) { throw "Installer not found: $exe" }
+          Start-Process -FilePath $exe -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
+          if (-not (Test-Path "C:\Program Files\Common Files\VST3\summertime.vst3\Contents\x86_64-win\summertime.vst3")) { throw "VST3 not installed" }
+          if (-not (Test-Path "C:\Program Files\Common Files\CLAP\summertime.clap")) { throw "CLAP not installed" }
+          if (-not (Test-Path "$env:APPDATA\thesmiletapes\summertime\presets")) { throw "Presets dir not created" }
+          New-Item -ItemType File -Path "$env:APPDATA\thesmiletapes\summertime\presets\keep.json" -Force | Out-Null
+          $unins = "C:\Program Files\thesmiletapes\summertime\unins000.exe"
+          Start-Process -FilePath $unins -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
+          if (Test-Path "C:\Program Files\Common Files\VST3\summertime.vst3") { throw "VST3 not uninstalled" }
+          if (Test-Path "C:\Program Files\Common Files\CLAP\summertime.clap") { throw "CLAP not uninstalled" }
+          if (-not (Test-Path "$env:APPDATA\thesmiletapes\summertime\presets\keep.json")) { throw "User preset was deleted" }
+
   macos-bundle-validate:
     name: Bundle and Validate Universal VST3/CLAP (macOS)
     runs-on: macos-latest
@@ -209,6 +230,23 @@ jobs:
 
       - name: Validate VST3 bundle
         run: ./vst3sdk-validator/validator -e target/universal-macos/summertime.vst3
+
+      - name: Build and verify macOS .pkg installer
+        run: |
+          bash packaging/macos/build_pkg.sh
+          PKG_FILE=$(find target/dist -name "summertime-*-macos-universal.pkg" | head -n 1)
+          test -n "$PKG_FILE"
+          installer -pkginfo -pkg "$PKG_FILE"
+          pkgutil --expand "$PKG_FILE" /tmp/pkg-expanded
+          test -d /tmp/pkg-expanded/summertime-vst3.pkg
+          test -d /tmp/pkg-expanded/summertime-clap.pkg
+          grep -q 'choice id="vst3"' /tmp/pkg-expanded/Distribution
+          grep -q 'choice id="clap"' /tmp/pkg-expanded/Distribution
+          sudo installer -pkg "$PKG_FILE" -target /
+          test -d "/Library/Audio/Plug-Ins/VST3/summertime.vst3"
+          test -d "/Library/Audio/Plug-Ins/CLAP/summertime.clap"
+          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/VST3/summertime.vst3"
+          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/CLAP/summertime.clap"
 
   linux-bundle-validate:
     name: Bundle and Validate VST3/CLAP (Linux)
@@ -291,11 +329,27 @@ jobs:
       - name: Validate VST3 bundle
         run: ./vst3sdk-validator/validator -e target/bundled/summertime.vst3
 
-      - name: Test Linux packaging scripts
+      - name: Test Linux packaging and installers
         run: |
-          if [ -f packaging/linux/build-deb.sh ]; then
-            bash packaging/linux/build-deb.sh
-          fi
-          if [ -f packaging/linux/build-tar.sh ]; then
-            bash packaging/linux/build-tar.sh
-          fi
+          bash packaging/linux/build-deb.sh
+          DEB_FILE=$(find target/dist -name "summertime_*_amd64.deb" | head -n 1)
+          test -n "$DEB_FILE"
+          sudo dpkg -i "$DEB_FILE"
+          test -d /usr/lib/vst3/summertime.vst3
+          test -x /usr/lib/clap/summertime.clap
+          sudo dpkg -r summertime
+          test ! -e /usr/lib/vst3/summertime.vst3
+          test ! -e /usr/lib/clap/summertime.clap
+
+          bash packaging/linux/build-tar.sh
+          TAR_FILE=$(find target/dist -name "summertime-*-linux-x86_64.tar.*" | head -n 1)
+          test -n "$TAR_FILE"
+          rm -rf /tmp/tar-test && mkdir -p /tmp/tar-test
+          tar -I zstd -xf "$TAR_FILE" -C /tmp/tar-test
+          PKG_DIR=$(find /tmp/tar-test -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          sh "$PKG_DIR/install.sh"
+          test -d "$HOME/.vst3/summertime.vst3"
+          test -x "$HOME/.clap/summertime.clap"
+          sh "$PKG_DIR/install.sh" --uninstall
+          test ! -e "$HOME/.vst3/summertime.vst3"
+          test ! -e "$HOME/.clap/summertime.clap"
