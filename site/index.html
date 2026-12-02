@@ -450,24 +450,24 @@
         <div class="install-layout">
           <ol class="install-steps">
             <li>
-              <strong>Windows 11 x64:</strong> распакуйте архив и скопируйте <span class="path-code">summertime.vst3</span> в <span class="path-code">C:\Program Files\Common Files\VST3</span>, а <span class="path-code">summertime.clap</span> в <span class="path-code">C:\Program Files\Common Files\CLAP</span>.
+              <strong>Windows 11 x64:</strong> запустите установщик <span class="path-code">.exe</span> (выбор VST3/CLAP, проверка запущенных DAW) или скопируйте бандлы из архива в <span class="path-code">C:\Program Files\Common Files\VST3</span> и <span class="path-code">CLAP</span>.
               <span class="info-wrap">
                 <button type="button" class="info-btn" aria-label="Совет по настройке FPS в FL Studio" aria-expanded="false" aria-controls="popover-dpi">?</button>
                 <span class="info-popover" id="popover-dpi" role="tooltip" hidden>Для FL Studio при просадке FPS окна отключите <span class="path-code">DPI aware</span> в Wrapper Settings.</span>
               </span>
             </li>
             <li>
-              <strong>macOS Universal:</strong> скопируйте бандлы в <span class="path-code">~/Library/Audio/Plug-Ins/VST3/</span> и <span class="path-code">~/Library/Audio/Plug-Ins/CLAP/</span>, затем снимите карантин.
+              <strong>macOS Universal:</strong> запустите пакет <span class="path-code">.pkg</span> для установки в <span class="path-code">/Library/Audio/Plug-Ins/</span> или скопируйте бандлы вручную и снимите карантин.
               <span class="info-wrap">
                 <button type="button" class="info-btn" aria-label="Команда снятия карантина macOS" aria-expanded="false" aria-controls="popover-macos">?</button>
-                <span class="info-popover" id="popover-macos" role="tooltip" hidden>Для ad-hoc подписанных Universal-бандлов выполните <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3</span> и <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap</span>.</span>
+                <span class="info-popover" id="popover-macos" role="tooltip" hidden>При ручной установке ad-hoc подписанных Universal-бандлов выполните <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3</span> и <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap</span>.</span>
               </span>
             </li>
             <li>
-              <strong>Linux x64:</strong> установите бандлы в <span class="path-code">~/.vst3/</span> и <span class="path-code">~/.clap/</span> (или <span class="path-code">/usr/lib/vst3/</span>, <span class="path-code">/usr/lib/clap/</span>) либо соберите пакет.
+              <strong>Linux x64:</strong> установите <span class="path-code">.deb</span>, соберите <span class="path-code">PKGBUILD</span> либо распакуйте <span class="path-code">.tar.zst</span>/<span class="path-code">.tar.gz</span> и запустите <span class="path-code">./install.sh</span>.
               <span class="info-wrap">
                 <button type="button" class="info-btn" aria-label="Способы установки на Linux" aria-expanded="false" aria-controls="popover-linux">?</button>
-                <span class="info-popover" id="popover-linux" role="tooltip" hidden>В <span class="path-code">packaging/linux/</span> доступны <span class="path-code">PKGBUILD</span> для Arch/CachyOS, <span class="path-code">build-deb.sh</span> для Ubuntu <span class="path-code">.deb</span> и <span class="path-code">build-tar.sh</span> для <span class="path-code">.tar.zst</span> / <span class="path-code">.tar.gz</span>.</span>
+                <span class="info-popover" id="popover-linux" role="tooltip" hidden>Скрипт <span class="path-code">install.sh</span> ставит плагины в <span class="path-code">~/.vst3/</span> и <span class="path-code">~/.clap/</span> без <span class="path-code">sudo</span> и удаляет их по флагу <span class="path-code">--uninstall</span>; в <span class="path-code">packaging/linux/</span> также доступны <span class="path-code">PKGBUILD</span> и <span class="path-code">build-deb.sh</span>.</span>
               </span>
             </li>
             <li>Выполните повторное сканирование плагинов в вашей DAW.</li>
