@@ -91,6 +91,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 html,
 body {
   margin: 0;
@@ -354,9 +358,8 @@ p {
   position: absolute;
   top: calc(100% + var(--space-xs));
   left: 0;
-  min-width: 248px;
-  width: max-content;
-  max-width: calc(100vw - 24px);
+  width: 100%;
+  min-width: 100%;
   padding: var(--space-xs);
   border-radius: var(--radius-mode);
   background-color: var(--color-paper);
@@ -365,7 +368,7 @@ p {
   z-index: 110;
   opacity: 0;
   transform: translateY(-6px) scale(0.98);
-  transform-origin: top left;
+  transform-origin: top center;
   transition:
     opacity var(--dur-short) var(--ease-out),
     transform var(--dur-short) var(--ease-out);
@@ -382,16 +385,21 @@ p {
 
 .download-combo-group {
   font-family: var(--font-wordmark);
-  font-size: var(--text-xs);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--color-ink-2);
-  padding: var(--space-2xs) var(--space-xs);
+  background-color: var(--color-paper-2);
+  border-radius: var(--radius-seg);
+  padding: 4px var(--space-xs);
 }
 
 .download-combo-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-md);
+  gap: var(--space-xs);
   padding: 6px var(--space-xs);
   border-radius: var(--radius-seg);
   font-size: var(--text-small);
@@ -399,9 +407,12 @@ p {
   transition: background-color var(--dur-micro) var(--ease-out);
 }
 
-.download-combo-group + .download-combo-item,
+.download-combo-group + .download-combo-item {
+  margin-top: 3px;
+}
+
 .download-combo-item + .download-combo-group {
-  margin-top: 2px;
+  margin-top: 6px;
 }
 
 .download-combo-item:hover {
@@ -413,11 +424,15 @@ p {
   font-weight: 500;
 }
 
-.download-combo-tag {
-  font-family: var(--font-wordmark);
-  font-size: var(--text-xs);
-  color: var(--color-ink-2);
-  white-space: nowrap;
+.download-combo-check {
+  opacity: 0;
+  color: var(--color-ink);
+  flex-shrink: 0;
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+
+.download-combo-item.is-selected .download-combo-check {
+  opacity: 1;
 }
 
 .hero-meta {
@@ -434,15 +449,35 @@ p {
   position: relative;
   display: inline-flex;
   align-items: center;
-  vertical-align: middle;
+  vertical-align: top;
+  transform: translateY(-2px);
+}
+
+@keyframes info-sway {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+
+  25% {
+    transform: rotate(-8deg);
+  }
+
+  55% {
+    transform: rotate(8deg);
+  }
+
+  80% {
+    transform: rotate(-3deg);
+  }
 }
 
 .info-btn {
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-readout);
-  border: none;
-  background-color: transparent;
+  border-radius: 50%;
+  border: var(--border-subtle);
+  background-color: var(--color-paper-2);
   color: var(--color-ink-2);
   display: inline-flex;
   align-items: center;
@@ -450,12 +485,28 @@ p {
   flex-shrink: 0;
   transition:
     background-color var(--dur-micro) var(--ease-out),
-    color var(--dur-micro) var(--ease-out);
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.info-icon {
+  transform-origin: center;
+}
+
+.info-btn.is-nearby:not([aria-expanded="true"]) .info-icon {
+  animation: info-sway 1.4s var(--ease-out) infinite;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .info-btn:not([aria-expanded="true"]) .info-icon {
+    animation: info-sway 1.6s var(--ease-out) infinite;
+  }
 }
 
 .info-btn:hover,
 .info-btn[aria-expanded="true"] {
-  background-color: var(--color-paper-2);
+  background-color: var(--color-paper-3);
+  border-color: var(--color-ink-2);
   color: var(--color-ink);
 }
 
@@ -963,25 +1014,29 @@ p {
 .daw-play-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-width: 102px;
   min-height: 30px;
   padding-inline: var(--space-sm);
   border-radius: var(--radius-pill);
-  background-color: var(--color-ink);
+  background-color: var(--color-noise);
   color: var(--color-paper);
   font-family: var(--font-wordmark);
   font-size: var(--text-xs);
   font-weight: 500;
-  transition: background-color var(--dur-micro) var(--ease-out);
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    filter var(--dur-micro) var(--ease-out);
 }
 
 .daw-play-btn:hover {
-  background-color: var(--color-btn-hover);
+  filter: brightness(0.94);
 }
 
 .daw-play-btn[aria-pressed="true"] {
-  background-color: var(--color-accent);
-  color: var(--color-accent-ink);
+  background-color: var(--color-warmth);
+  color: var(--color-paper);
 }
 
 .daw-play-btn svg[hidden] {
@@ -1009,12 +1064,13 @@ p {
 }
 
 .daw-bypass-btn[aria-pressed="true"] {
-  background-color: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-accent-ink);
+  background-color: var(--color-warmth-soft);
+  border-color: var(--color-warmth-soft);
+  color: var(--color-ink);
 }
 
 .daw-mode-switch {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   padding: 2px;
@@ -1048,11 +1104,9 @@ p {
 }
 
 .daw-status {
-  margin-left: auto;
   font-size: var(--text-xs);
   color: var(--color-ink-2);
   font-family: var(--font-wordmark);
-  text-align: right;
 }
 
 .daw-status[hidden] {
@@ -1081,16 +1135,21 @@ p {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 66px;
-  padding: var(--space-xs);
+  gap: 10px;
+  min-height: 78px;
+  padding: 10px;
   border-radius: var(--radius-mode);
   border: var(--border-subtle);
   background-color: var(--color-paper-2);
+  cursor: pointer;
   animation: track-card-in var(--dur-short) var(--ease-out);
   transition:
     border-color var(--dur-micro) var(--ease-out),
     background-color var(--dur-micro) var(--ease-out);
+}
+
+.track-card:hover {
+  border-color: var(--color-ink-2);
 }
 
 .track-card.is-active {
@@ -1102,7 +1161,7 @@ p {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2xs);
+  gap: var(--space-xs);
   min-width: 0;
 }
 
@@ -1118,7 +1177,7 @@ p {
   display: block;
   width: 100%;
   font-family: var(--font-wordmark);
-  font-size: var(--text-small);
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--color-ink);
   line-height: 1.25;
@@ -1127,9 +1186,25 @@ p {
   text-overflow: ellipsis;
 }
 
+.track-active-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--color-track);
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.track-card.is-active .track-active-dot {
+  background-color: var(--color-noise);
+  transform: scale(1.15);
+}
+
 .track-remove {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--radius-seg);
   color: var(--color-ink-2);
   display: inline-flex;
@@ -1151,8 +1226,8 @@ p {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 66px;
-  padding: var(--space-xs);
+  min-height: 78px;
+  padding: 10px;
   border-radius: var(--radius-mode);
   border: 1.5px dashed var(--color-track);
   background-color: transparent;
@@ -1182,21 +1257,21 @@ p {
 }
 
 .track-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .track-btn {
-  height: 24px;
-  min-width: 24px;
-  padding-inline: 6px;
+  height: 28px;
+  width: 100%;
   border-radius: var(--radius-seg);
   border: var(--border-subtle);
   background-color: var(--color-paper);
   color: var(--color-ink-2);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.78rem;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1218,8 +1293,8 @@ p {
 }
 
 .track-solo[aria-pressed="true"] {
-  background-color: var(--color-dust);
-  border-color: var(--color-dust);
+  background-color: var(--color-noise);
+  border-color: var(--color-noise);
   color: var(--color-paper);
 }
 
@@ -1489,6 +1564,11 @@ p {
   color: var(--color-ink-2);
 }
 
+.footer-links a:hover,
+.site-footer .wordmark:hover {
+  color: var(--color-ink-2);
+}
+
 .footer-links a:hover {
   color: var(--color-ink);
 }
@@ -1541,7 +1621,7 @@ p {
 
   .rack-header {
     grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
+    justify-items: center;
   }
 
   .rack-meter-wrap {

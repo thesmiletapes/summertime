@@ -166,6 +166,7 @@
   if (!rackEl) return;
 
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const hoverFineQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
   const TAU = Math.PI * 2;
   const SPRING_VALUE_SPEED = 24.0;
   const ANIM_EPSILON = 1e-3;
@@ -229,6 +230,8 @@
   let audioCtx = null;
   let workletNode = null;
   let engineInitPromise = null;
+  let preloadPromise = null;
+  let preloadedWasmBytes = null;
   let wasmReady = false;
   let liveOutPeak = 0;
   let liveNoiseActivity = 0;
@@ -1136,6 +1139,42 @@
     document.fonts.ready.then(clampOpenPopovers);
   }
 
+  const INFO_PROXIMITY_PX = 90;
+  let proximityRafId = null;
+  let lastMouseX = -9999;
+  let lastMouseY = -9999;
+
+  function updateInfoProximity() {
+    proximityRafId = null;
+    if (!hoverFineQuery.matches || reducedMotionQuery.matches) return;
+    const radiusSq = INFO_PROXIMITY_PX * INFO_PROXIMITY_PX;
+    for (const entry of popoverWraps) {
+      const rect = entry.btn.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        entry.btn.classList.remove("is-nearby");
+        continue;
+      }
+      const dx = Math.max(rect.left - lastMouseX, 0, lastMouseX - rect.right);
+      const dy = Math.max(rect.top - lastMouseY, 0, lastMouseY - rect.bottom);
+      entry.btn.classList.toggle("is-nearby", dx * dx + dy * dy <= radiusSq);
+    }
+  }
+
+  document.addEventListener("mousemove", (e) => {
+    if (!hoverFineQuery.matches || reducedMotionQuery.matches) return;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+    if (proximityRafId === null) {
+      proximityRafId = requestAnimationFrame(updateInfoProximity);
+    }
+  }, { passive: true });
+
+  document.addEventListener("mouseleave", () => {
+    for (const entry of popoverWraps) {
+      entry.btn.classList.remove("is-nearby");
+    }
+  });
+
   presetPrevBtn?.addEventListener("click", () => {
     const nextIdx = activePresetIdx < 0 ? 0 : activePresetIdx - 1;
     applyPreset(nextIdx);
@@ -1161,7 +1200,8 @@
     toggleBtn: root.querySelector(".download-combo-toggle"),
     menu: root.querySelector(".download-combo-menu"),
     items: Array.from(root.querySelectorAll(".download-combo-item")),
-    closeTimer: null
+    closeTimer: null,
+    hoverCloseTimer: null
   }));
 
   function detectDefaultAssetKey() {
@@ -1176,6 +1216,10 @@
     if (combo.closeTimer) {
       clearTimeout(combo.closeTimer);
       combo.closeTimer = null;
+    }
+    if (combo.hoverCloseTimer) {
+      clearTimeout(combo.hoverCloseTimer);
+      combo.hoverCloseTimer = null;
     }
     combo.toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
     if (open) {
@@ -1229,12 +1273,29 @@
       }
       if (combo.extSpan) {
         const isHero = combo.root.dataset.downloadCombo === "hero";
-        combo.extSpan.textContent = isHero ? `(${extLabel})` : `(${osLabel} · ${extLabel})`;
+        combo.extSpan.textContent = isHero ? `(${extLabel})` : `(${osLabel})`;
       }
     }
   }
 
   for (const combo of downloadCombos) {
+    combo.root.addEventListener("mouseenter", () => {
+      if (!hoverFineQuery.matches) return;
+      if (combo.hoverCloseTimer) {
+        clearTimeout(combo.hoverCloseTimer);
+        combo.hoverCloseTimer = null;
+      }
+      setDownloadComboOpen(combo, true);
+    });
+    combo.root.addEventListener("mouseleave", () => {
+      if (!hoverFineQuery.matches) return;
+      if (combo.hoverCloseTimer) {
+        clearTimeout(combo.hoverCloseTimer);
+      }
+      combo.hoverCloseTimer = setTimeout(() => {
+        setDownloadComboOpen(combo, false);
+      }, 220);
+    });
     combo.toggleBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       const willOpen = combo.menu ? combo.menu.hidden || !combo.menu.classList.contains("is-open") : false;
@@ -1476,16 +1537,53 @@
       }
       return;
     }
-    const res = await fetch(track.file);
-    if (!res.ok) {
-      throw new Error(`Не удалось загрузить ${track.label}`);
+    let rawBuf = track.rawBuffer;
+    if (!rawBuf) {
+      const res = await fetch(track.file);
+      if (!res.ok) {
+        throw new Error(`Не удалось загрузить ${track.label}`);
+      }
+      rawBuf = await res.arrayBuffer();
+      track.rawBuffer = rawBuf;
     }
-    const buf = await res.arrayBuffer();
-    track.audio = await decodeAndPrepareArrayBuffer(ctx, buf);
+    track.audio = await decodeAndPrepareArrayBuffer(ctx, rawBuf.slice(0));
     if (dawMode === "preset") {
       sendTrackBuffersToWorklet(trackIdx, track.audio.left, track.audio.right);
       track.decoded = true;
     }
+  }
+
+  function prefetchPresetAssets() {
+    if (preloadPromise) return preloadPromise;
+    preloadPromise = (async () => {
+      const wasmPromise = fetch(WASM_URL)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => {
+          if (buf) preloadedWasmBytes = buf;
+        })
+        .catch(() => {});
+
+      const loopPromises = presetTracks.map(async (track) => {
+        if (track.rawBuffer || !track.file) return;
+        try {
+          const res = await fetch(track.file);
+          if (!res.ok) return;
+          const rawBuf = await res.arrayBuffer();
+          track.rawBuffer = rawBuf;
+          if (!track.audio && "OfflineAudioContext" in window) {
+            const offline = new OfflineAudioContext(2, 1, 48000);
+            const decoded = await offline.decodeAudioData(rawBuf.slice(0));
+            validateDecodedAudio(decoded);
+            track.offlineDecoded = decoded;
+          }
+        } catch {
+          // Background prefetch errors are handled gracefully on playback if needed
+        }
+      });
+
+      await Promise.all([wasmPromise, ...loopPromises]);
+    })();
+    return preloadPromise;
   }
 
   function setDawMode(mode) {
@@ -1580,7 +1678,6 @@
         throw new Error("AudioWorklet не поддерживается в этом браузере.");
       }
 
-      setDawStatus("Загрузка...");
       if (!audioCtx) {
         audioCtx = new AudioCtx();
       }
@@ -1588,14 +1685,21 @@
         await audioCtx.resume();
       }
 
-      const [wasmRes] = await Promise.all([
-        fetch(WASM_URL),
+      if (preloadPromise) {
+        await preloadPromise;
+      }
+
+      const [wasmBytes] = await Promise.all([
+        preloadedWasmBytes
+          ? Promise.resolve(preloadedWasmBytes.slice(0))
+          : fetch(WASM_URL).then((res) => {
+            if (!res.ok) {
+              throw new Error("Не найден модуль summertime.wasm (соберите crate summertime-wasm).");
+            }
+            return res.arrayBuffer();
+          }),
         audioCtx.audioWorklet.addModule(WORKLET_URL)
       ]);
-      if (!wasmRes.ok) {
-        throw new Error("Не найден модуль summertime.wasm (соберите crate summertime-wasm).");
-      }
-      const wasmBytes = await wasmRes.arrayBuffer();
 
       const node = new AudioWorkletNode(audioCtx, "summertime-worklet", {
         numberOfInputs: 0,
@@ -1625,11 +1729,16 @@
       await readyPromise;
 
       node.port.postMessage({ type: "set-global-bypass", bypass: globalBypass });
-      syncAllTracksToWorklet();
-
       if (dawMode === "preset") {
-        await Promise.all(presetTracks.map((_, idx) => loadDefaultTrackLoop(idx, audioCtx)));
+        await Promise.all(presetTracks.map(async (track, idx) => {
+          if (!track.audio && track.offlineDecoded) {
+            track.audio = await prepareStereoBuffers(track.offlineDecoded, audioCtx.sampleRate);
+            track.offlineDecoded = null;
+          }
+          return loadDefaultTrackLoop(idx, audioCtx);
+        }));
       }
+      syncAllTracksToWorklet();
       setDawStatus("");
       return true;
     })();
@@ -1651,6 +1760,10 @@
       const card = document.createElement("div");
       card.className = "track-card";
       if (idx === activeTrackIdx) card.classList.add("is-active");
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".track-btn, .track-remove, .track-select")) return;
+        selectTrack(idx);
+      });
 
       const head = document.createElement("div");
       head.className = "track-card-head";
@@ -1680,6 +1793,11 @@
           removeCustomTrack(idx);
         });
         head.appendChild(removeBtn);
+      } else {
+        const dotEl = document.createElement("span");
+        dotEl.className = "track-active-dot";
+        dotEl.setAttribute("aria-hidden", "true");
+        head.appendChild(dotEl);
       }
 
       const actions = document.createElement("div");
@@ -1786,6 +1904,8 @@
           params: createTrackParams(safePresetIdx),
           muted: false,
           solo: false,
+          rawBuffer: null,
+          offlineDecoded: null,
           audio: null,
           decoded: false,
           cardEl: null,
@@ -1796,6 +1916,7 @@
       tracks = presetTracks;
       renderTrackCards();
       selectTrack(0);
+      prefetchPresetAssets();
     } catch (err) {
       setDawStatus("Мини-DAW недоступен без HTTP-сервера");
       showDawError(err instanceof Error ? err.message : String(err));
