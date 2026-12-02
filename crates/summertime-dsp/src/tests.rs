@@ -1240,3 +1240,598 @@ fn v2_s2_module_bypass_crossfade_is_click_free() {
         "module bypass crossfade produced click: max_delta={max_delta}"
     );
 }
+
+const STRESS_SAMPLE_RATES: [f32; 8] = [
+    8_000.0, 11_025.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0, 384_000.0,
+];
+
+fn all_module_mode_combos() -> [(
+    WarmthMode,
+    DustMode,
+    AirMode,
+    WobbleMode,
+    NoiseMode,
+    BloomMode,
+); 4] {
+    [
+        (
+            WarmthMode::Tape,
+            DustMode::Mpc,
+            AirMode::Fresh,
+            WobbleMode::Wow,
+            NoiseMode::Tape,
+            BloomMode::Room,
+        ),
+        (
+            WarmthMode::Tube,
+            DustMode::Vinyl,
+            AirMode::Silk,
+            WobbleMode::Tape,
+            NoiseMode::Vinyl,
+            BloomMode::Hall,
+        ),
+        (
+            WarmthMode::Crunch,
+            DustMode::Lofi,
+            AirMode::Muff,
+            WobbleMode::Warped,
+            NoiseMode::Pink,
+            BloomMode::Smile,
+        ),
+        (
+            WarmthMode::Crunch,
+            DustMode::Lofi,
+            AirMode::Fresh,
+            WobbleMode::Warped,
+            NoiseMode::Muff,
+            BloomMode::Shimmer,
+        ),
+    ]
+}
+
+fn assert_clean_audio_block(left: &[f32], right: &[f32], tel: ProcessTelemetry, label: &str) {
+    assert!(
+        tel.out_peak.is_finite() && tel.noise_activity.is_finite(),
+        "{label}: non-finite telemetry: {tel:?}"
+    );
+    for (i, (&l, &r)) in left.iter().zip(right.iter()).enumerate() {
+        assert!(
+            l.is_finite() && r.is_finite(),
+            "{label}: non-finite sample at {i}: l={l}, r={r}"
+        );
+        assert!(
+            !l.is_subnormal() && !r.is_subnormal(),
+            "{label}: subnormal sample at {i}: l={l:e}, r={r:e}"
+        );
+        assert!(
+            l.abs() <= 1.16 && r.abs() <= 1.16,
+            "{label}: exceeded soft limiter ceiling at {i}: l={l}, r={r}"
+        );
+    }
+}
+
+#[test]
+fn v3_s3_tc_01_sample_rate_matrix_all_modules_and_presets() {
+    for &sr in &STRESS_SAMPLE_RATES {
+        let mut dsp = SummertimeDsp::new();
+        dsp.prepare(sr, 512);
+        let latency = dsp.latency_samples();
+        assert!(latency >= 4, "sr={sr}: invalid latency {latency}");
+
+        let active_len = (latency + 1024).min(4096);
+        let silence_len = 512;
+
+        // 1. Every mode of all 6 modules at high drive across 8..384 kHz.
+        for (idx, &(wm, dm, am, wbm, nm, blm)) in all_module_mode_combos().iter().enumerate() {
+            dsp.reset();
+            let params = SummertimeParams {
+                warmth: 0.95,
+                warmth_mode: wm,
+                warmth_mix: 0.9,
+                dust: 0.95,
+                dust_mode: dm,
+                dust_mix: 0.9,
+                air: 0.95,
+                air_mode: am,
+                air_mix: 0.9,
+                wobble: 0.95,
+                wobble_mode: wbm,
+                wobble_mix: 1.0,
+                noise: 0.9,
+                noise_mode: nm,
+                noise_mix: 0.9,
+                bloom: 0.95,
+                bloom_mode: blm,
+                bloom_mix: 0.9,
+                out_gain_db: 6.0,
+                bypass: false,
+                ..SummertimeParams::DEFAULT
+            };
+            dsp.snap_params(&params);
+
+            let mut l: Vec<f32> = (0..active_len)
+                .map(|i| {
+                    let t = i as f32 / sr;
+                    let imp = if i == 0 { 0.8 } else { 0.0 };
+                    imp + 0.35 * (TAU * 220.0 * t).sin() + 0.2 * (TAU * 3500.0 * t).sin()
+                })
+                .collect();
+            let mut r: Vec<f32> = l.iter().map(|&x| -0.9 * x).collect();
+            let tel = dsp.process(&mut l, &mut r, &params);
+            assert_clean_audio_block(&l, &r, tel, &format!("sr={sr} combo={idx} active"));
+
+            let mut zl = vec![0.0_f32; silence_len];
+            let mut zr = vec![0.0_f32; silence_len];
+            let tel_s = dsp.process(&mut zl, &mut zr, &params);
+            assert_clean_audio_block(&zl, &zr, tel_s, &format!("sr={sr} combo={idx} silence"));
+            assert_all_states_non_subnormal(&dsp, &format!("sr={sr} combo={idx}"));
+        }
+
+        // 2. All 10 built-in presets across 8..384 kHz.
+        for preset in &PRESETS {
+            dsp.reset();
+            dsp.snap_params(&preset.params);
+            let len = latency + 512;
+            let mut l: Vec<f32> = (0..len)
+                .map(|i| 0.4 * (TAU * 440.0 * i as f32 / sr).sin())
+                .collect();
+            let mut r = l.clone();
+            let tel = dsp.process(&mut l, &mut r, &preset.params);
+            assert_clean_audio_block(&l, &r, tel, &format!("sr={sr} preset={}", preset.name));
+            assert_all_states_non_subnormal(&dsp, &format!("sr={sr} preset={}", preset.name));
+        }
+    }
+}
+
+#[test]
+fn v3_s3_tc_02_irregular_buffers_and_reprepare_preserves_state() {
+    let sr = 48_000.0;
+    let block_sizes = [1_usize, 3, 17, 64, 4096, 8192, 17, 3, 1];
+    let total_len: usize = block_sizes.iter().sum();
+
+    let params = SummertimeParams {
+        warmth: 0.75,
+        warmth_mode: WarmthMode::Tube,
+        dust: 0.65,
+        dust_mode: DustMode::Mpc,
+        air: 0.6,
+        air_mode: AirMode::Fresh,
+        wobble: 0.55,
+        wobble_mode: WobbleMode::Tape,
+        noise: 0.5,
+        noise_mode: NoiseMode::Vinyl,
+        bloom: 0.7,
+        bloom_mode: BloomMode::Shimmer,
+        ..SummertimeParams::DEFAULT
+    };
+
+    let src_l: Vec<f32> = (0..total_len)
+        .map(|i| {
+            let t = i as f32 / sr;
+            0.35 * (TAU * 220.0 * t).sin() + 0.15 * (TAU * 1760.0 * t).sin()
+        })
+        .collect();
+    let src_r: Vec<f32> = src_l.iter().map(|&x| -0.8 * x).collect();
+
+    // 1. Stereo stream parity: irregular [1, 3, 17, 64, 4096, 8192, ...] vs fixed 128-sample blocks.
+    let mut dsp_irreg = SummertimeDsp::new();
+    dsp_irreg.prepare(sr, 8192);
+    dsp_irreg.snap_params(&params);
+
+    let mut dsp_ref = SummertimeDsp::new();
+    dsp_ref.prepare(sr, 128);
+    dsp_ref.snap_params(&params);
+
+    let mut irreg_l = src_l.clone();
+    let mut irreg_r = src_r.clone();
+    let mut offset = 0;
+    for &blk in &block_sizes {
+        let tel = dsp_irreg.process(
+            &mut irreg_l[offset..offset + blk],
+            &mut irreg_r[offset..offset + blk],
+            &params,
+        );
+        assert_clean_audio_block(
+            &irreg_l[offset..offset + blk],
+            &irreg_r[offset..offset + blk],
+            tel,
+            &format!("irreg_blk={blk}"),
+        );
+        offset += blk;
+    }
+
+    let mut ref_l = src_l.clone();
+    let mut ref_r = src_r.clone();
+    for start in (0..total_len).step_by(128) {
+        let end = (start + 128).min(total_len);
+        dsp_ref.process(&mut ref_l[start..end], &mut ref_r[start..end], &params);
+    }
+
+    for i in 0..total_len {
+        assert!(
+            (irreg_l[i] - ref_l[i]).abs() < 1e-5 && (irreg_r[i] - ref_r[i]).abs() < 1e-5,
+            "irregular vs 128-block mismatch at {i}: irreg=({}, {}), ref=({}, {})",
+            irreg_l[i],
+            irreg_r[i],
+            ref_l[i],
+            ref_r[i]
+        );
+    }
+
+    // 2. Mono irregular blocks also match fixed 128-sample mono processing.
+    let mut dsp_mono_irreg = SummertimeDsp::new();
+    dsp_mono_irreg.prepare(sr, 8192);
+    dsp_mono_irreg.snap_params(&params);
+    let mut dsp_mono_ref = SummertimeDsp::new();
+    dsp_mono_ref.prepare(sr, 128);
+    dsp_mono_ref.snap_params(&params);
+
+    let mut mono_irreg = src_l.clone();
+    let mut mono_ref = src_l.clone();
+    offset = 0;
+    for &blk in &block_sizes {
+        dsp_mono_irreg.process_mono(&mut mono_irreg[offset..offset + blk], &params);
+        offset += blk;
+    }
+    for start in (0..total_len).step_by(128) {
+        let end = (start + 128).min(total_len);
+        dsp_mono_ref.process_mono(&mut mono_ref[start..end], &params);
+    }
+    for i in 0..total_len {
+        assert!(
+            (mono_irreg[i] - mono_ref[i]).abs() < 1e-5,
+            "mono irregular mismatch at {i}"
+        );
+    }
+
+    // 3. Re-calling prepare() with changed max_block_size at the same sample rate preserves
+    // DryDelay and Bloom reverb tail without reset().
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, 64);
+    let latency = dsp.latency_samples();
+    let bypass_params = SummertimeParams {
+        bypass: true,
+        ..SummertimeParams::DEFAULT
+    };
+    dsp.snap_params(&bypass_params);
+
+    let first_chunk = latency / 2;
+    let mut l1 = vec![0.0_f32; first_chunk];
+    let mut r1 = vec![0.0_f32; first_chunk];
+    l1[0] = 0.75;
+    r1[0] = -0.75;
+    dsp.process(&mut l1, &mut r1, &bypass_params);
+
+    // Resize max_block_size up (64 -> 8192) and down (8192 -> 16) without reset().
+    dsp.prepare(sr, 8192);
+    dsp.prepare(sr, 16);
+
+    let rest_len = latency - first_chunk + 16;
+    let mut l2 = vec![0.0_f32; rest_len];
+    let mut r2 = vec![0.0_f32; rest_len];
+    dsp.process(&mut l2, &mut r2, &bypass_params);
+    let idx = latency - first_chunk;
+    assert!(
+        (l2[idx] - 0.75).abs() < 1e-6 && (r2[idx] + 0.75).abs() < 1e-6,
+        "DryDelay lost impulse after prepare() resize: got ({}, {})",
+        l2[idx],
+        r2[idx]
+    );
+
+    // Same for Bloom tail preservation across prepare() resize.
+    dsp.reset();
+    let bloom_params = SummertimeParams {
+        bloom: 0.9,
+        bloom_mode: BloomMode::Hall,
+        bloom_mix: 1.0,
+        ..SummertimeParams::DEFAULT
+    };
+    dsp.snap_params(&bloom_params);
+    let mut bl = vec![0.0_f32; 2048];
+    let mut br = vec![0.0_f32; 2048];
+    bl[0] = 0.9;
+    br[0] = 0.9;
+    dsp.process(&mut bl, &mut br, &bloom_params);
+
+    dsp.prepare(sr, 4096);
+    dsp.prepare(sr, 32);
+
+    let mut tail_l = vec![0.0_f32; 1024];
+    let mut tail_r = vec![0.0_f32; 1024];
+    dsp.process(&mut tail_l, &mut tail_r, &bloom_params);
+    assert!(
+        rms(&tail_l) > 1e-3,
+        "Bloom reverb tail torn after prepare() resize: rms={:e}",
+        rms(&tail_l)
+    );
+}
+
+#[test]
+fn v3_s3_tc_03_fuzz_nan_inf_extreme_impulses_and_silence() {
+    let sr = 48_000.0;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, 512);
+
+    let mut cases: Vec<(&str, SummertimeParams)> = all_module_mode_combos()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (wm, dm, am, wbm, nm, blm))| {
+            (
+                match i {
+                    0 => "combo_0",
+                    1 => "combo_1",
+                    2 => "combo_2",
+                    _ => "combo_3",
+                },
+                SummertimeParams {
+                    warmth: 1.0,
+                    warmth_mode: wm,
+                    warmth_mix: 1.0,
+                    dust: 1.0,
+                    dust_mode: dm,
+                    dust_mix: 1.0,
+                    air: 1.0,
+                    air_mode: am,
+                    air_mix: 1.0,
+                    wobble: 1.0,
+                    wobble_mode: wbm,
+                    wobble_mix: 1.0,
+                    noise: 1.0,
+                    noise_mode: nm,
+                    noise_mix: 1.0,
+                    bloom: 1.0,
+                    bloom_mode: blm,
+                    bloom_mix: 1.0,
+                    out_gain_db: 12.0,
+                    bypass: false,
+                    ..SummertimeParams::DEFAULT
+                },
+            )
+        })
+        .collect();
+
+    for preset in &PRESETS {
+        cases.push((preset.name, preset.params));
+    }
+
+    // Also include a case with NaN/Inf parameter values.
+    cases.push((
+        "nan_inf_params",
+        SummertimeParams {
+            warmth: f32::NAN,
+            warmth_mix: f32::INFINITY,
+            dust: f32::NEG_INFINITY,
+            air: f32::NAN,
+            wobble: f32::INFINITY,
+            noise: f32::NAN,
+            bloom: f32::INFINITY,
+            out_gain_db: f32::NAN,
+            ..SummertimeParams::DEFAULT
+        },
+    ));
+
+    let fuzz_vals = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        100.0,
+        -100.0,
+        1e-35,
+        -1e-35,
+        0.5,
+        -0.5,
+        0.0,
+    ];
+
+    let silence_blocks = (5.0 * sr) as usize / 256;
+    let mut zl = vec![0.0_f32; 256];
+    let mut zr = vec![0.0_f32; 256];
+
+    for (label, params) in cases {
+        dsp.reset();
+        dsp.snap_params(&params);
+
+        // Deterministic fuzz burst of 1024 samples mixing NaN/Inf/+/-100.0/subnormals.
+        let mut rng: u32 = 0xDEAD_BEEF;
+        let mut fl = vec![0.0_f32; 1024];
+        let mut fr = vec![0.0_f32; 1024];
+        for i in 0..1024 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            fl[i] = fuzz_vals[(rng as usize) % fuzz_vals.len()];
+            fr[i] = fuzz_vals[((rng >> 8) as usize) % fuzz_vals.len()];
+        }
+        let tel_f = dsp.process(&mut fl, &mut fr, &params);
+        assert_clean_audio_block(&fl, &fr, tel_f, &format!("{label}_fuzz"));
+
+        // 5 seconds of silence: tails must decay to <= 1e-6 with zero subnormals.
+        for blk in 0..silence_blocks {
+            zl.fill(0.0);
+            zr.fill(0.0);
+            let tel_s = dsp.process(&mut zl, &mut zr, &params);
+            if blk + 1 == silence_blocks {
+                assert_clean_audio_block(&zl, &zr, tel_s, &format!("{label}_silence_end"));
+            }
+        }
+
+        let max_tail = zl
+            .iter()
+            .chain(zr.iter())
+            .fold(0.0_f32, |acc, &x| acc.max(x.abs()));
+        assert!(
+            max_tail <= 1e-6,
+            "{label}: failed to converge to silence after 5s: max_tail={max_tail:e}"
+        );
+        assert_all_states_non_subnormal(&dsp, label);
+    }
+}
+
+#[test]
+fn v3_s3_tc_04_rapid_automation_and_offline_vs_realtime_parity() {
+    // 1. Latency accuracy across the entire 8..384 kHz grid.
+    for &sr in &STRESS_SAMPLE_RATES {
+        let mut dsp = SummertimeDsp::new();
+        dsp.prepare(sr, 256);
+        let lat = dsp.latency_samples();
+        assert_eq!(lat, latency_samples_for_rate(sr));
+
+        let bypass_params = SummertimeParams {
+            bypass: true,
+            ..SummertimeParams::DEFAULT
+        };
+        dsp.snap_params(&bypass_params);
+        let mut l = vec![0.0_f32; lat + 16];
+        let mut r = vec![0.0_f32; lat + 16];
+        l[0] = 0.9;
+        r[0] = -0.9;
+        dsp.process(&mut l, &mut r, &bypass_params);
+        assert!(
+            (l[lat] - 0.9).abs() < 1e-6 && (r[lat] + 0.9).abs() < 1e-6,
+            "sr={sr}: latency_samples={lat} misaligned"
+        );
+    }
+
+    // 2. Rapid simultaneous modulation of all 26 parameters across irregular sub-blocks.
+    let sr = 48_000.0;
+    let mut dsp = SummertimeDsp::new();
+    dsp.prepare(sr, 512);
+    let sub_blocks = [1_usize, 3, 7, 16, 64, 128];
+    let mut sample_idx = 0_usize;
+
+    for step in 0..320 {
+        let phase = step as f32 * 0.13;
+        let u = |k: f32| 0.5 + 0.5 * (phase * k).sin();
+        let params = SummertimeParams {
+            warmth: u(1.1),
+            warmth_mode: [WarmthMode::Tape, WarmthMode::Tube, WarmthMode::Crunch][step % 3],
+            warmth_mix: u(1.3),
+            dust: u(1.7),
+            dust_mode: [DustMode::Mpc, DustMode::Vinyl, DustMode::Lofi][(step + 1) % 3],
+            dust_mix: u(1.9),
+            air: u(2.3),
+            air_mode: [AirMode::Fresh, AirMode::Silk, AirMode::Muff][(step + 2) % 3],
+            air_mix: u(2.9),
+            wobble: u(3.1),
+            wobble_mode: [WobbleMode::Wow, WobbleMode::Tape, WobbleMode::Warped][step % 3],
+            wobble_mix: u(3.7),
+            noise: u(4.1),
+            noise_mode: [
+                NoiseMode::Tape,
+                NoiseMode::Vinyl,
+                NoiseMode::Pink,
+                NoiseMode::Muff,
+            ][step % 4],
+            noise_mix: u(4.3),
+            bloom: u(4.7),
+            bloom_mode: [
+                BloomMode::Room,
+                BloomMode::Hall,
+                BloomMode::Smile,
+                BloomMode::Shimmer,
+            ][(step + 1) % 4],
+            bloom_mix: u(5.3),
+            out_gain_db: -18.0 + 30.0 * u(5.9),
+            bypass: step % 29 == 0,
+            warmth_bypass: step % 17 == 0,
+            dust_bypass: step % 19 == 0,
+            air_bypass: step % 23 == 0,
+            wobble_bypass: step % 31 == 0,
+            noise_bypass: step % 37 == 0,
+            bloom_bypass: step % 41 == 0,
+        };
+
+        let blk = sub_blocks[step % sub_blocks.len()];
+        let mut l: Vec<f32> = (0..blk)
+            .map(|i| 0.35 * (TAU * 330.0 * (sample_idx + i) as f32 / sr).sin())
+            .collect();
+        let mut r: Vec<f32> = l.iter().map(|&x| -0.9 * x).collect();
+        let tel = dsp.process(&mut l, &mut r, &params);
+        assert_clean_audio_block(&l, &r, tel, &format!("rapid_auto_step={step}"));
+        sample_idx += blk;
+    }
+    assert_all_states_non_subnormal(&dsp, "rapid_auto_end");
+
+    // 3. Offline (4096-sample block) vs Real-Time (64-sample blocks) parity.
+    let seg_len = 4096;
+    let segments = 4;
+    let total = seg_len * segments;
+    let src_l: Vec<f32> = (0..total)
+        .map(|i| {
+            let t = i as f32 / sr;
+            0.3 * (TAU * 220.0 * t).sin() + 0.15 * (TAU * 1320.0 * t).sin()
+        })
+        .collect();
+    let src_r = src_l.clone();
+
+    let schedule = [
+        SummertimeParams {
+            warmth: 0.7,
+            dust: 0.5,
+            air: 0.4,
+            wobble: 0.5,
+            noise: 0.4,
+            bloom: 0.6,
+            ..SummertimeParams::DEFAULT
+        },
+        SummertimeParams {
+            warmth: 0.9,
+            warmth_mode: WarmthMode::Crunch,
+            dust: 0.8,
+            dust_mode: DustMode::Lofi,
+            air: 0.7,
+            air_mode: AirMode::Muff,
+            wobble: 0.65,
+            wobble_mode: WobbleMode::Warped,
+            noise: 0.6,
+            noise_mode: NoiseMode::Vinyl,
+            bloom: 0.8,
+            bloom_mode: BloomMode::Shimmer,
+            out_gain_db: 3.0,
+            ..SummertimeParams::DEFAULT
+        },
+        SummertimeParams {
+            bypass: true,
+            ..SummertimeParams::DEFAULT
+        },
+        SummertimeParams {
+            warmth: 0.5,
+            bloom: 0.7,
+            bloom_mode: BloomMode::Smile,
+            ..SummertimeParams::DEFAULT
+        },
+    ];
+
+    let mut offline_dsp = SummertimeDsp::new();
+    offline_dsp.prepare(sr, seg_len);
+    offline_dsp.snap_params(&schedule[0]);
+
+    let mut rt_dsp = SummertimeDsp::new();
+    rt_dsp.prepare(sr, 64);
+    rt_dsp.snap_params(&schedule[0]);
+
+    let mut off_l = src_l.clone();
+    let mut off_r = src_r.clone();
+    let mut rt_l = src_l;
+    let mut rt_r = src_r;
+
+    for (seg, params) in schedule.iter().enumerate() {
+        let start = seg * seg_len;
+        let end = start + seg_len;
+        offline_dsp.process(&mut off_l[start..end], &mut off_r[start..end], params);
+        for sub in (start..end).step_by(64) {
+            rt_dsp.process(&mut rt_l[sub..sub + 64], &mut rt_r[sub..sub + 64], params);
+        }
+    }
+
+    for i in 0..total {
+        assert!(
+            (off_l[i] - rt_l[i]).abs() < 1e-5 && (off_r[i] - rt_r[i]).abs() < 1e-5,
+            "offline vs real-time parity mismatch at {i}: off=({}, {}), rt=({}, {})",
+            off_l[i],
+            off_r[i],
+            rt_l[i],
+            rt_r[i]
+        );
+    }
+}

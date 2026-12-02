@@ -165,7 +165,11 @@ impl Plugin for SummertimePlugin {
         buffer_config: &BufferConfig,
         context: &mut impl ActivateContext<Self>,
     ) -> bool {
-        self.sample_rate = buffer_config.sample_rate.max(8_000.0);
+        self.sample_rate = if buffer_config.sample_rate.is_finite() {
+            buffer_config.sample_rate.max(8_000.0)
+        } else {
+            48_000.0
+        };
         self.is_mono_to_stereo = audio_io_layout.main_input_channels == NonZeroU32::new(1)
             && audio_io_layout.main_output_channels == NonZeroU32::new(2);
         self.dsp
@@ -458,5 +462,149 @@ mod tests {
         // Simulate host `setState` updating persisted `ui_scale` after `WrapperInner::new()`.
         plugin.params.set_ui_scale(1.3);
         assert_eq!(editor.size(), NativeSize::from_size(base_size, 1.3));
+    }
+
+    struct TestActivateContext {
+        latency: std::sync::atomic::AtomicU32,
+    }
+
+    impl ActivateContext<SummertimePlugin> for TestActivateContext {
+        fn plugin_api(&self) -> PluginApi {
+            PluginApi::Clap
+        }
+        fn execute(&self, _task: ()) {}
+        fn set_latency_samples(&self, samples: u32) {
+            self.latency.store(samples, Ordering::Relaxed);
+        }
+        fn set_current_voice_capacity(&self, _capacity: u32) {}
+    }
+
+    struct TestProcessContext {
+        transport: Transport,
+    }
+
+    impl ProcessContext<SummertimePlugin> for TestProcessContext {
+        fn plugin_api(&self) -> PluginApi {
+            PluginApi::Clap
+        }
+        fn execute_background(&self, _task: ()) {}
+        fn execute_gui(&self, _task: ()) {}
+        fn transport(&self) -> &Transport {
+            &self.transport
+        }
+        fn next_event(&mut self) -> Option<PluginNoteEvent<SummertimePlugin>> {
+            None
+        }
+        fn try_send_event(
+            &mut self,
+            event: PluginNoteEvent<SummertimePlugin>,
+        ) -> Result<
+            (),
+            (
+                PluginNoteEvent<SummertimePlugin>,
+                nice_plug::context::process::SendEventError,
+            ),
+        > {
+            Err((
+                event,
+                nice_plug::context::process::SendEventError::NoOutputBuffer,
+            ))
+        }
+        fn set_latency_samples(&self, _samples: u32) {}
+        fn request_restart(&self) {}
+        fn set_current_voice_capacity(&self, _capacity: u32) {}
+    }
+
+    #[test]
+    fn v3_s3_tc_02_tc_04_plugin_activate_resize_and_rapid_automation() {
+        const { assert!(SummertimePlugin::SAMPLE_ACCURATE_AUTOMATION) };
+
+        let mut plugin = SummertimePlugin::default();
+        let stereo_layout = SummertimePlugin::AUDIO_IO_LAYOUTS[0];
+        let mut act_ctx = TestActivateContext {
+            latency: std::sync::atomic::AtomicU32::new(0),
+        };
+        let mut proc_ctx = TestProcessContext {
+            transport: Transport::new(48_000.0),
+        };
+        let mut aux = AuxiliaryBuffers {
+            inputs: &mut [],
+            outputs: &mut [],
+        };
+
+        // Initial activation at max_buffer_size = 64.
+        assert!(plugin.activate(
+            &stereo_layout,
+            &BufferConfig {
+                sample_rate: 48_000.0,
+                process_mode: ProcessMode::Realtime,
+                min_buffer_size: Some(1),
+                max_buffer_size: 64,
+            },
+            &mut act_ctx,
+        ));
+        let expected_lat = summertime_dsp::latency_samples_for_rate(48_000.0) as u32;
+        assert_eq!(act_ctx.latency.load(Ordering::Relaxed), expected_lat);
+
+        let param_ptrs: Vec<ParamPtr> = plugin
+            .params
+            .param_map()
+            .into_iter()
+            .map(|(_, ptr, _)| ptr)
+            .collect();
+        assert_eq!(param_ptrs.len(), 26);
+
+        let mut left = vec![0.0_f32; 8192];
+        let mut right = vec![0.0_f32; 8192];
+
+        // Process irregular small sizes while modulating all 26 host parameters, then
+        // re-activate with max_buffer_size = 8192 and 32 without reset().
+        let phases = [
+            (ProcessMode::Realtime, 64_u32, &[1_usize, 3, 17, 64][..]),
+            (ProcessMode::Offline, 8192_u32, &[4096_usize, 8192][..]),
+            (ProcessMode::Realtime, 32_u32, &[17_usize, 3, 1][..]),
+        ];
+
+        for (phase_idx, &(mode, max_buf, sizes)) in phases.iter().enumerate() {
+            if phase_idx > 0 {
+                assert!(plugin.activate(
+                    &stereo_layout,
+                    &BufferConfig {
+                        sample_rate: 48_000.0,
+                        process_mode: mode,
+                        min_buffer_size: Some(1),
+                        max_buffer_size: max_buf,
+                    },
+                    &mut act_ctx,
+                ));
+            }
+            for (step, &n) in sizes.iter().enumerate() {
+                for (p_idx, ptr) in param_ptrs.iter().enumerate() {
+                    let norm = ((phase_idx * 7 + step * 3 + p_idx) % 10) as f32 / 9.0;
+                    // SAFETY: `plugin.params` owns all parameter pointers for this test.
+                    unsafe { ptr._internal_set_normalized_value(norm) };
+                }
+                for i in 0..n {
+                    let s = 0.3 * (i as f32 * 0.05).sin();
+                    left[i] = s;
+                    right[i] = -s;
+                }
+                let mut buffer = Buffer::default();
+                // SAFETY: `left[..n]` and `right[..n]` are disjoint, live, equal-length slices.
+                unsafe {
+                    buffer.set_slices(n, |slices| {
+                        slices.clear();
+                        slices.push(&mut left[..n]);
+                        slices.push(&mut right[..n]);
+                    });
+                }
+                let _status = plugin.process(&mut buffer, &mut aux, &mut proc_ctx);
+                drop(buffer);
+                for i in 0..n {
+                    assert!(left[i].is_finite() && right[i].is_finite());
+                    assert!(left[i].abs() <= 1.16 && right[i].abs() <= 1.16);
+                }
+            }
+        }
     }
 }
