@@ -91,23 +91,6 @@ jobs:
           const assets = Array.isArray(release.assets) ? release.assets : [];
           const findAsset = (pred) => assets.find((a) => pred(a.name));
 
-          const shaAsset = findAsset((n) => n === "SHA256SUMS.txt");
-          if (!shaAsset) {
-            console.log(`Release ${release.tag_name} has no SHA256SUMS.txt; keeping static fallback`);
-            process.exit(0);
-          }
-
-          const shaRes = await fetch(shaAsset.url, {
-            headers: {
-              ...headers,
-              "Accept": "application/octet-stream",
-            },
-          });
-          if (!shaRes.ok) {
-            throw new Error(`Failed to fetch SHA256SUMS.txt: ${shaRes.status}`);
-          }
-          const shaText = (await shaRes.text()).trim();
-
           const assetMap = {
             "win-exe": findAsset((n) => n.endsWith("-windows-x64-setup.exe"))?.browser_download_url,
             "win-zip": findAsset((n) => n.endsWith("-windows-x64.zip"))?.browser_download_url,
@@ -116,7 +99,6 @@ jobs:
             "linux-tar": findAsset((n) => /-linux-x86_64\.tar\.(zst|gz)$/.test(n))?.browser_download_url,
             "linux-deb": findAsset((n) => n.endsWith("_amd64.deb"))?.browser_download_url,
             "linux-pkgbuild": findAsset((n) => n === "PKGBUILD")?.browser_download_url,
-            "sha256": shaAsset.browser_download_url,
           };
 
           const escapeHtml = (s) => s
@@ -141,11 +123,6 @@ jobs:
             const re = new RegExp(`(<a[^>]*data-asset="${key}"[^>]*\\bhref=")[^"]*(")`, "g");
             html = html.replaceAll(re, `$1${escapeHtml(url)}$2`);
           }
-
-          html = html.replace(
-            /(<pre[^>]*id="release-sha256"[^>]*>)[\s\S]*?(<\/pre>)/,
-            `$1${escapeHtml(shaText)}$2`,
-          );
 
           fs.writeFileSync("site/index.html", html, "utf8");
           console.log(`Injected release metadata for ${release.tag_name} (${assets.length} assets)`);
