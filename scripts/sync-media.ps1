@@ -13,8 +13,8 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
 }
 
 $Clips = @(
-    @{ Name = "demo_presets"; GifFps = 12; Colors = 64 },
-    @{ Name = "demo_lifecycle"; GifFps = 10; Colors = 48 }
+    @{ Name = "demo_presets"; GifFps = 10; Colors = 64 },
+    @{ Name = "demo_lifecycle"; GifFps = 8; Colors = 48 }
 )
 
 foreach ($clip in $Clips) {
@@ -28,7 +28,7 @@ foreach ($clip in $Clips) {
     if (Test-Path $srcMp4) {
         $inputFile = $srcMp4
         Write-Host "Converting $name.mp4 -> $name.webm (silent VP9)..."
-        & ffmpeg -y -v error -i $srcMp4 -an -c:v libvpx-vp9 -b:v 0 -crf 32 -row-mt 1 -pix_fmt yuv420p $dstWebm
+        & ffmpeg -y -v error -i $srcMp4 -an -vf "scale='min(1280,iw)':-2:flags=lanczos" -c:v libvpx-vp9 -b:v 0 -crf 32 -deadline good -cpu-used 2 -row-mt 1 -pix_fmt yuv420p $dstWebm
         if ($LASTEXITCODE -ne 0) { throw "ffmpeg webm failed for $name" }
     } elseif (Test-Path $srcWebm) {
         $inputFile = $srcWebm
@@ -39,7 +39,7 @@ foreach ($clip in $Clips) {
 
     if ($inputFile) {
         Write-Host "Converting $name -> $name.gif (palette-optimized)..."
-        $filter = "fps=$($clip.GifFps),split[s0][s1];[s0]palettegen=max_colors=$($clip.Colors):stats_mode=diff[p];[s1][p]paletteuse=dither=none"
+        $filter = "fps=$($clip.GifFps),scale='min(680,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=$($clip.Colors):stats_mode=diff[p];[s1][p]paletteuse=dither=none"
         & ffmpeg -y -v error -i $inputFile -vf $filter -loop 0 $dstGif
         if ($LASTEXITCODE -ne 0) { throw "ffmpeg gif failed for $name" }
     }
