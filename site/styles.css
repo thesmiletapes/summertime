@@ -282,9 +282,15 @@ p {
     transform var(--dur-micro) var(--ease-out);
 }
 
-.btn-primary:hover {
-  background-color: var(--color-btn-hover);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover {
+    background-color: var(--color-btn-hover);
+    transform: translateY(-1px);
+  }
+
+  .btn-secondary:hover {
+    background-color: var(--color-paper-3);
+  }
 }
 
 .btn-primary:active {
@@ -305,10 +311,6 @@ p {
   font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--dur-micro) var(--ease-out);
-}
-
-.btn-secondary:hover {
-  background-color: var(--color-paper-3);
 }
 
 /* Download OS Combobox */
@@ -419,22 +421,6 @@ p {
   background-color: var(--color-paper-2);
 }
 
-.download-combo-item.is-selected {
-  background-color: var(--color-paper-3);
-  font-weight: 500;
-}
-
-.download-combo-check {
-  opacity: 0;
-  color: var(--color-ink);
-  flex-shrink: 0;
-  transition: opacity var(--dur-micro) var(--ease-out);
-}
-
-.download-combo-item.is-selected .download-combo-check {
-  opacity: 1;
-}
-
 .hero-meta {
   font-size: var(--text-small);
   color: var(--color-ink-2);
@@ -449,26 +435,22 @@ p {
   position: relative;
   display: inline-flex;
   align-items: center;
-  vertical-align: top;
-  transform: translateY(-2px);
+  vertical-align: middle;
 }
 
 @keyframes info-sway {
-  0%,
+  0% {
+    transform: rotate(-10deg);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  50% {
+    transform: rotate(10deg);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
   100% {
-    transform: rotate(0deg);
-  }
-
-  25% {
-    transform: rotate(-8deg);
-  }
-
-  55% {
-    transform: rotate(8deg);
-  }
-
-  80% {
-    transform: rotate(-3deg);
+    transform: rotate(-10deg);
   }
 }
 
@@ -490,16 +472,17 @@ p {
 }
 
 .info-icon {
-  transform-origin: center;
+  transform-origin: 50% 82%;
+  transition: transform var(--dur-short) var(--ease-out);
 }
 
 .info-btn.is-nearby:not([aria-expanded="true"]) .info-icon {
-  animation: info-sway 1.4s var(--ease-out) infinite;
+  animation: info-sway 0.9s infinite;
 }
 
 @media (hover: none), (pointer: coarse) {
   .info-btn:not([aria-expanded="true"]) .info-icon {
-    animation: info-sway 1.6s var(--ease-out) infinite;
+    animation: info-sway 1.05s infinite;
   }
 }
 

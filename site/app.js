@@ -1259,9 +1259,6 @@
     for (const combo of downloadCombos) {
       const targetItem = combo.items.find((item) => item.dataset.asset === assetKey) || combo.items[0];
       if (!targetItem) continue;
-      for (const item of combo.items) {
-        item.classList.toggle("is-selected", item === targetItem);
-      }
       const osLabel = targetItem.dataset.osLabel || "Windows";
       const extLabel = targetItem.dataset.extLabel || ".exe";
       if (combo.mainLink) {
@@ -1298,8 +1295,19 @@
     });
     combo.toggleBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (hoverFineQuery.matches) return;
       const willOpen = combo.menu ? combo.menu.hidden || !combo.menu.classList.contains("is-open") : false;
       setDownloadComboOpen(combo, willOpen);
+      if (!willOpen) {
+        combo.toggleBtn.blur();
+      }
+    });
+    combo.toggleBtn?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const willOpen = combo.menu ? combo.menu.hidden || !combo.menu.classList.contains("is-open") : false;
+        setDownloadComboOpen(combo, willOpen);
+      }
     });
     for (const item of combo.items) {
       item.addEventListener("click", () => {
