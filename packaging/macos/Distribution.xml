@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>summertime</title>
+  <options customize="always" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+  <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+  <license file="LICENSE"/>
+  <choices-outline>
+    <line choice="vst3"/>
+    <line choice="clap"/>
+  </choices-outline>
+  <choice id="vst3" title="VST3 Plugin" description="Install summertime.vst3 to /Library/Audio/Plug-Ins/VST3" selected="true">
+    <pkg-ref id="com.thesmiletapes.summertime.vst3.pkg"/>
+  </choice>
+  <choice id="clap" title="CLAP Plugin" description="Install summertime.clap to /Library/Audio/Plug-Ins/CLAP" selected="true">
+    <pkg-ref id="com.thesmiletapes.summertime.clap.pkg"/>
+  </choice>
+  <pkg-ref id="com.thesmiletapes.summertime.vst3.pkg" version="__VERSION__" onConclusion="none">summertime-vst3.pkg</pkg-ref>
+  <pkg-ref id="com.thesmiletapes.summertime.clap.pkg" version="__VERSION__" onConclusion="none">summertime-clap.pkg</pkg-ref>
+</installer-gui-script>
