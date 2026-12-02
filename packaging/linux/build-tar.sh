@@ -26,6 +26,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$PKG_NAME"
 cp -a "$VST3_PATH" "$STAGE/$PKG_NAME/"
 install -Dm755 "$CLAP_PATH" "$STAGE/$PKG_NAME/summertime.clap"
+install -Dm755 "$SCRIPT_DIR/install.sh" "$STAGE/$PKG_NAME/install.sh"
 install -Dm644 "$ROOT_DIR/LICENSE" "$STAGE/$PKG_NAME/LICENSE"
 install -Dm644 "$ROOT_DIR/THIRD-PARTY-LICENSES.txt" "$STAGE/$PKG_NAME/THIRD-PARTY-LICENSES.txt"
 

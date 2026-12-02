@@ -1,5 +1,5 @@
 pkgname=summertime
-pkgver=0.1.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Minimalist lo-fi VST3/CLAP audio plugin"
 arch=('x86_64')
@@ -7,9 +7,9 @@ url="https://github.com/thesmiletapes/summertime"
 license=('MIT')
 groups=('pro-audio' 'vst3-plugins' 'clap-plugins')
 depends=('glibc' 'gcc-libs' 'libglvnd' 'libx11' 'libxcursor' 'libxcb')
-makedepends=('cargo' 'git' 'pkgconf')
+makedepends=('cargo' 'git' 'pkgconf' 'libxrandr' 'libxinerama' 'libxi' 'wayland')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('bfb46766099dbc88e16c4b61c72234fcbb64ba828edea890b4ef4dd350ddb9ce')
 
 prepare() {
   cd "$pkgname-$pkgver"
@@ -28,6 +28,7 @@ package() {
   cd "$pkgname-$pkgver"
   install -dm755 "$pkgdir/usr/lib/vst3"
   cp -a target/bundled/summertime.vst3 "$pkgdir/usr/lib/vst3/"
+  chmod -R u+rwX,go+rX,go-w "$pkgdir/usr/lib/vst3/summertime.vst3"
   install -Dm755 target/bundled/summertime.clap "$pkgdir/usr/lib/clap/summertime.clap"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 THIRD-PARTY-LICENSES.txt "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-LICENSES.txt"

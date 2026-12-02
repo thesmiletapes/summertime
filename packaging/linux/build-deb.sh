@@ -36,9 +36,12 @@ Description: Minimalist lo-fi VST3/CLAP audio plugin
 EOF
 
 cp -a "$VST3_PATH" "$STAGE/usr/lib/vst3/"
+chmod -R u+rwX,go+rX,go-w "$STAGE/usr/lib/vst3/summertime.vst3"
 install -Dm755 "$CLAP_PATH" "$STAGE/usr/lib/clap/summertime.clap"
 install -Dm644 "$ROOT_DIR/LICENSE" "$STAGE/usr/share/doc/summertime/LICENSE"
 install -Dm644 "$ROOT_DIR/THIRD-PARTY-LICENSES.txt" "$STAGE/usr/share/doc/summertime/THIRD-PARTY-LICENSES.txt"
+INSTALLED_SIZE="$(du -sk "$STAGE/usr" | cut -f1)"
+echo "Installed-Size: $INSTALLED_SIZE" >> "$STAGE/DEBIAN/control"
 
 mkdir -p "$OUT_DIR"
 OUT_FILE="$OUT_DIR/summertime_${VERSION}_amd64.deb"
