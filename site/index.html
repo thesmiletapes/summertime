@@ -376,7 +376,13 @@
                 <span id="daw-play-label">Слушать</span>
               </button>
 
-              <button type="button" class="daw-bypass-btn" id="daw-bypass-btn" aria-pressed="false">bypass</button>
+              <button type="button" class="daw-bypass-btn" id="daw-bypass-btn" aria-pressed="false">
+                <svg class="daw-bypass-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 1.5V5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  <path d="M3.2 3.1A4.2 4.2 0 1 0 8.8 3.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+                <span>bypass</span>
+              </button>
 
               <div class="daw-mode-switch" role="group" aria-label="Режим дорожек">
                 <button type="button" class="daw-mode-btn" id="daw-mode-preset" data-daw-mode="preset" aria-pressed="true">Сэмплы</button>

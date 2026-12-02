@@ -585,6 +585,40 @@
     ensureLoop();
   }
 
+  function isActiveTrackMuted() {
+    return Boolean(tracks[activeTrackIdx]?.muted);
+  }
+
+  function isRackLocked() {
+    return globalBypass || isActiveTrackMuted();
+  }
+
+  function syncTrackStatesUI() {
+    const anySolo = tracks.some((t) => t.solo);
+    tracks.forEach((t, i) => {
+      const isActive = i === activeTrackIdx;
+      const soloLocked = anySolo && !t.solo;
+      const audiblePlaying = isActive && isAudioPlaying && !t.muted && !soloLocked;
+      if (t.cardEl) {
+        t.cardEl.classList.toggle("is-active", isActive);
+        t.cardEl.classList.toggle("is-solo-locked", soloLocked);
+        t.cardEl.classList.toggle("is-playing", audiblePlaying);
+      }
+      if (t.selectBtn) {
+        t.selectBtn.setAttribute("aria-pressed", isActive ? "true" : "false");
+      }
+      if (t.muteBtn) {
+        t.muteBtn.setAttribute("aria-pressed", t.muted ? "true" : "false");
+        t.muteBtn.disabled = soloLocked;
+      }
+      if (t.soloBtn) {
+        t.soloBtn.setAttribute("aria-pressed", t.solo ? "true" : "false");
+      }
+    });
+    rackEl.classList.toggle("is-bypassed", globalBypass);
+    rackEl.classList.toggle("is-muted-lock", isActiveTrackMuted());
+  }
+
   function selectTrack(idx) {
     if (idx < 0 || idx >= tracks.length) return;
     activeTrackIdx = idx;
@@ -605,15 +639,7 @@
     syncModeButtons();
     syncModuleBypassUI();
     updatePresetUI();
-    for (let i = 0; i < tracks.length; i += 1) {
-      const card = tracks[i].cardEl;
-      if (card) {
-        card.classList.toggle("is-active", i === idx);
-      }
-      if (tracks[i].selectBtn) {
-        tracks[i].selectBtn.setAttribute("aria-pressed", i === idx ? "true" : "false");
-      }
-    }
+    syncTrackStatesUI();
     if (workletNode) {
       workletNode.port.postMessage({ type: "set-active-track", track: idx });
     }
@@ -626,7 +652,7 @@
     if (!ctx) return;
     const w = canvas.width;
     const h = canvas.height;
-    const tier = (globalBypass || state[`${mod}_bypass`]) ? 0 : quantizeTier(norm);
+    const tier = (isRackLocked() || state[`${mod}_bypass`]) ? 0 : quantizeTier(norm);
     if (tier === 0) {
       if (!stage.cleared) {
         ctx.clearRect(0, 0, w, h);
@@ -827,7 +853,7 @@
         level = Math.min(1, Math.max(0, (db + 60) / 60));
         isHot = liveOutPeak > 1.0;
       }
-    } else if (!workletNode && !globalBypass) {
+    } else if (!workletNode && !isRackLocked()) {
       let energy = 0;
       for (const mod of MODULES) {
         if (!state[`${mod}_bypass`]) {
@@ -849,7 +875,7 @@
     }
 
     if (noiseDotEl) {
-      const activeNoise = isAudioPlaying && !globalBypass && !state.noise_bypass
+      const activeNoise = isAudioPlaying && !isRackLocked() && !state.noise_bypass
         ? Math.min(1, Math.max(0, liveNoiseActivity))
         : 0;
       const opStr = (0.15 + activeNoise * 0.85).toFixed(2);
@@ -889,9 +915,10 @@
     }
 
     let anyModuleActive = false;
+    const rackLocked = isRackLocked();
     for (const mod of MODULES) {
       const val = knobDisplays[mod];
-      const bypassed = globalBypass || Boolean(state[`${mod}_bypass`]);
+      const bypassed = rackLocked || Boolean(state[`${mod}_bypass`]);
       const tier = bypassed ? 0 : quantizeTier(val);
       if (tier > 0 && !reducedMotionQuery.matches) {
         anyModuleActive = true;
@@ -906,7 +933,7 @@
       lastCanvasPaintTime = now;
       for (const mod of MODULES) {
         const val = knobDisplays[mod];
-        const bypassed = globalBypass || Boolean(state[`${mod}_bypass`]);
+        const bypassed = rackLocked || Boolean(state[`${mod}_bypass`]);
         const tier = bypassed ? 0 : quantizeTier(val);
         if (tier > 0 && !reducedMotionQuery.matches) {
           const speedStep = Math.round(val * 50);
@@ -1400,7 +1427,7 @@
     if (dawBypassBtn) {
       dawBypassBtn.setAttribute("aria-pressed", globalBypass ? "true" : "false");
     }
-    rackEl.classList.toggle("is-bypassed", globalBypass);
+    syncTrackStatesUI();
     syncModeSwitchUI();
   }
 
@@ -1639,6 +1666,7 @@
         decoded: false,
         cardEl: null,
         selectBtn: null,
+        muteBtn: null,
         soloBtn: null
       };
       customTracks.push(newTrack);
@@ -1768,8 +1796,10 @@
       const card = document.createElement("div");
       card.className = "track-card";
       if (idx === activeTrackIdx) card.classList.add("is-active");
+      const canSelectCard = () => !tracks.some((t) => t.solo) || track.solo;
       card.addEventListener("click", (e) => {
         if (e.target.closest(".track-btn, .track-remove, .track-select")) return;
+        if (!canSelectCard()) return;
         selectTrack(idx);
       });
 
@@ -1786,8 +1816,16 @@
       nameEl.textContent = track.label;
       nameEl.title = track.label;
       selectBtn.appendChild(nameEl);
-      selectBtn.addEventListener("click", () => selectTrack(idx));
+      selectBtn.addEventListener("click", () => {
+        if (!canSelectCard()) return;
+        selectTrack(idx);
+      });
       head.appendChild(selectBtn);
+
+      const dotEl = document.createElement("span");
+      dotEl.className = "track-active-dot";
+      dotEl.setAttribute("aria-hidden", "true");
+      head.appendChild(dotEl);
 
       if (dawMode === "custom") {
         const removeBtn = document.createElement("button");
@@ -1801,11 +1839,6 @@
           removeCustomTrack(idx);
         });
         head.appendChild(removeBtn);
-      } else {
-        const dotEl = document.createElement("span");
-        dotEl.className = "track-active-dot";
-        dotEl.setAttribute("aria-hidden", "true");
-        head.appendChild(dotEl);
       }
 
       const actions = document.createElement("div");
@@ -1818,11 +1851,18 @@
       muteBtn.setAttribute("aria-label", `Заглушить дорожку ${track.label}`);
       muteBtn.setAttribute("aria-pressed", track.muted ? "true" : "false");
       muteBtn.addEventListener("click", () => {
+        if (tracks.some((t) => t.solo) && !track.solo) return;
         track.muted = !track.muted;
-        muteBtn.setAttribute("aria-pressed", track.muted ? "true" : "false");
+        if (track.muted && track.solo) {
+          track.solo = false;
+        }
         if (workletNode) {
           workletNode.port.postMessage({ type: "set-track-mute", track: idx, muted: track.muted });
+          workletNode.port.postMessage({ type: "set-track-solo", track: idx, solo: track.solo });
         }
+        syncTrackStatesUI();
+        updateMeter();
+        ensureLoop();
       });
 
       const soloBtn = document.createElement("button");
@@ -1833,18 +1873,23 @@
       soloBtn.setAttribute("aria-pressed", track.solo ? "true" : "false");
       soloBtn.addEventListener("click", () => {
         const nextSolo = !track.solo;
+        if (nextSolo) {
+          track.muted = false;
+        }
         tracks.forEach((t, otherIdx) => {
-          const val = otherIdx === idx ? nextSolo : false;
-          if (t.solo !== val) {
-            t.solo = val;
-            if (t.soloBtn) {
-              t.soloBtn.setAttribute("aria-pressed", val ? "true" : "false");
-            }
-            if (workletNode) {
-              workletNode.port.postMessage({ type: "set-track-solo", track: otherIdx, solo: val });
-            }
+          t.solo = otherIdx === idx ? nextSolo : false;
+          if (workletNode) {
+            workletNode.port.postMessage({ type: "set-track-mute", track: otherIdx, muted: t.muted });
+            workletNode.port.postMessage({ type: "set-track-solo", track: otherIdx, solo: t.solo });
           }
         });
+        if (nextSolo && activeTrackIdx !== idx) {
+          selectTrack(idx);
+        } else {
+          syncTrackStatesUI();
+          updateMeter();
+          ensureLoop();
+        }
       });
 
       actions.appendChild(muteBtn);
@@ -1856,6 +1901,7 @@
 
       track.cardEl = card;
       track.selectBtn = selectBtn;
+      track.muteBtn = muteBtn;
       track.soloBtn = soloBtn;
     });
 
@@ -1890,6 +1936,7 @@
       });
       dawTracksEl.appendChild(ghostBtn);
     }
+    syncTrackStatesUI();
   }
 
   async function loadTracksManifest() {
@@ -1918,6 +1965,7 @@
           decoded: false,
           cardEl: null,
           selectBtn: null,
+          muteBtn: null,
           soloBtn: null
         };
       });
