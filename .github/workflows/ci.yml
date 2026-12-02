@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Linux audio/GUI dev dependencies
         run: |
@@ -40,7 +40,7 @@ jobs:
         run: rustup target add wasm32-unknown-unknown
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry/index/
@@ -52,7 +52,7 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -83,13 +83,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry/index/
@@ -105,7 +105,7 @@ jobs:
 
       - name: Cache clap-validator
         id: cache-clap-validator
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cargo/bin/clap-validator.exe
           key: ${{ runner.os }}-clap-validator-0.4.1
@@ -119,7 +119,7 @@ jobs:
 
       - name: Cache Steinberg VST3 validator
         id: cache-vst3-validator
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: vst3sdk-validator
           key: ${{ runner.os }}-vst3-validator-v3.8
@@ -142,8 +142,15 @@ jobs:
         shell: pwsh
         run: |
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          if (-not $iscc) {
+            $iscc = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe",
+              "C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
+              "C:\Program Files\Inno Setup 7\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc -or -not (Test-Path $iscc)) { throw "ISCC.exe not found" }
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           & $iscc "/DAppVersion=$ver" packaging\windows\summertime.iss
           $exe = "target\dist\summertime-$ver-windows-x64-setup.exe"
@@ -164,7 +171,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -173,7 +180,7 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry/index/
@@ -199,7 +206,7 @@ jobs:
 
       - name: Cache clap-validator
         id: cache-clap-validator
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cargo/bin/clap-validator
           key: ${{ runner.os }}-clap-validator-0.4.1
@@ -213,7 +220,7 @@ jobs:
 
       - name: Cache Steinberg VST3 validator
         id: cache-vst3-validator
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: vst3sdk-validator
           key: ${{ runner.os }}-vst3-validator-v3.8
@@ -253,7 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Linux audio/GUI dev dependencies
         run: |
@@ -272,7 +279,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry/index/
@@ -295,7 +302,7 @@ jobs:
 
       - name: Cache clap-validator
         id: cache-clap-validator
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cargo/bin/clap-validator
           key: ${{ runner.os }}-clap-validator-0.4.1
@@ -309,7 +316,7 @@ jobs:
 
       - name: Cache Steinberg VST3 validator
         id: cache-vst3-validator
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: vst3sdk-validator
           key: ${{ runner.os }}-vst3-validator-v3.8
