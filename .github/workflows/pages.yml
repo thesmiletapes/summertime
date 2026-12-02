@@ -49,6 +49,12 @@ jobs:
           mkdir -p site/assets/wasm
           cp target/wasm32-unknown-unknown/release/summertime_wasm.wasm site/assets/wasm/summertime.wasm
 
+      - name: Copy media to site assets
+        run: |
+          mkdir -p site/assets/media
+          cp docs/public/pipeline.png site/assets/media/pipeline.png
+          cp docs/public/demo_presets.webm site/assets/media/demo_presets.webm
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

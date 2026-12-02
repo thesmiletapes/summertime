@@ -9,6 +9,7 @@ dist/
 *.wav
 !site/assets/loops/*.wav
 site/assets/wasm/*.wasm
+site/assets/media/
 
 # IDE / OS
 .vscode/
