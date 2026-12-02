@@ -310,8 +310,6 @@
     }
   });
 
-  const outReadoutEl = document.getElementById("out-readout");
-  let lastOutReadoutStr = "";
   const meterEl = document.getElementById("rack-meter");
   const noiseDotEl = document.getElementById("noise-dot");
   const presetLabelEl = document.getElementById("preset-label");
@@ -360,10 +358,6 @@
       if (node.readout && node.lastReadout !== label) {
         node.readout.textContent = label;
         node.lastReadout = label;
-      }
-      if (outReadoutEl && lastOutReadoutStr !== label) {
-        outReadoutEl.textContent = label;
-        lastOutReadoutStr = label;
       }
     } else {
       const pct = Math.round(clamped * 100);
@@ -1656,8 +1650,20 @@
     io.observe(rackEl);
   }
 
+  const demoVideo = document.querySelector(".media-figure video");
+  const syncDemoVideoMotion = () => {
+    if (!demoVideo) return;
+    if (reducedMotionQuery.matches) {
+      demoVideo.pause();
+    } else {
+      demoVideo.muted = true;
+      demoVideo.play().catch(() => {});
+    }
+  };
+
   reducedMotionQuery.addEventListener("change", () => {
     ensureLoop();
+    syncDemoVideoMotion();
   });
 
   buildPresetMenu();
@@ -1669,5 +1675,6 @@
     renderKnobVisual(param, knobDisplays[param]);
   }
   loadTracksManifest();
+  syncDemoVideoMotion();
   ensureLoop();
 })();

@@ -327,29 +327,28 @@ p {
 .info-btn {
   width: 20px;
   height: 20px;
-  border-radius: 50%;
-  border: var(--border-subtle);
-  background-color: var(--color-paper-2);
+  border-radius: var(--radius-readout);
+  border: none;
+  background-color: transparent;
   color: var(--color-ink-2);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   transition:
     background-color var(--dur-micro) var(--ease-out),
-    color var(--dur-micro) var(--ease-out),
-    border-color var(--dur-micro) var(--ease-out);
+    color var(--dur-micro) var(--ease-out);
 }
 
 .info-btn:hover,
 .info-btn[aria-expanded="true"] {
-  background-color: var(--color-paper-3);
-  border-color: var(--color-ink-2);
+  background-color: var(--color-paper-2);
   color: var(--color-ink);
+}
+
+.install-box .info-btn:hover,
+.install-box .info-btn[aria-expanded="true"] {
+  background-color: var(--color-paper-3);
 }
 
 .info-popover {
@@ -828,15 +827,6 @@ p {
   gap: var(--space-xs);
 }
 
-.out-value {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-ink);
-  min-width: 7ch;
-  text-align: right;
-}
-
 /* Mini-DAW 4-Track Deck */
 .daw-deck {
   width: 100%;
@@ -1079,8 +1069,11 @@ p {
   margin-bottom: var(--space-xl);
 }
 
-.media-figure img {
+.media-figure img,
+.media-figure video {
+  display: block;
   width: 100%;
+  height: auto;
   border-radius: var(--radius-mode);
 }
 
@@ -1238,13 +1231,7 @@ p {
   max-width: 48ch;
 }
 
-.install-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
+.install-note .info-wrap,
 .install-steps li .info-wrap {
   margin-left: var(--space-2xs);
 }

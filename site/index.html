@@ -39,7 +39,12 @@
           <p class="hero-meta">
             <span>Форматы VST3 и CLAP для Windows, macOS и Linux</span>
             <span class="info-wrap">
-              <button type="button" class="info-btn" aria-label="Технические характеристики релиза" aria-expanded="false" aria-controls="popover-hero">?</button>
+              <button type="button" class="info-btn" aria-label="Технические характеристики релиза" aria-expanded="false" aria-controls="popover-hero">
+                <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
+                </svg>
+              </button>
               <span class="info-popover" id="popover-hero" role="tooltip" hidden>Архив 5.2 МБ: бандлы VST3 и CLAP, стерео 64-bit, открытый код на Rust под лицензией MIT.</span>
             </span>
           </p>
@@ -313,7 +318,6 @@
                   <span class="knob-readout">0.0 dB</span>
                 </div>
               </div>
-              <span class="out-value" id="out-readout">0.0 dB</span>
             </div>
           </div>
           </section>
@@ -410,7 +414,9 @@
 
         <div class="presets-layout">
           <figure class="media-figure">
-            <img src="./assets/media/demo_presets.gif" alt="Переключение встроенных пресетов в окне плагина summertime 680x360" width="692" height="392" loading="lazy">
+            <video loop muted playsinline width="692" height="392" aria-hidden="true">
+              <source src="./assets/media/demo_presets.webm" type="video/webm">
+            </video>
             <figcaption>Окно 680 на 360 в DAW: переключение пресетов и пружинный отклик ручек с частотой 60 кадров в секунду.</figcaption>
           </figure>
 
@@ -452,21 +458,36 @@
             <li>
               <strong>Windows 11 x64:</strong> запустите установщик <span class="path-code">.exe</span> (выбор VST3/CLAP, проверка запущенных DAW) или скопируйте бандлы из архива в <span class="path-code">C:\Program Files\Common Files\VST3</span> и <span class="path-code">CLAP</span>.
               <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Совет по настройке FPS в FL Studio" aria-expanded="false" aria-controls="popover-dpi">?</button>
+                <button type="button" class="info-btn" aria-label="Совет по настройке FPS в FL Studio" aria-expanded="false" aria-controls="popover-dpi">
+                  <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
+                  </svg>
+                </button>
                 <span class="info-popover" id="popover-dpi" role="tooltip" hidden>Для FL Studio при просадке FPS окна отключите <span class="path-code">DPI aware</span> в Wrapper Settings.</span>
               </span>
             </li>
             <li>
               <strong>macOS Universal:</strong> запустите пакет <span class="path-code">.pkg</span> для установки в <span class="path-code">/Library/Audio/Plug-Ins/</span> или скопируйте бандлы вручную и снимите карантин.
               <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Команда снятия карантина macOS" aria-expanded="false" aria-controls="popover-macos">?</button>
+                <button type="button" class="info-btn" aria-label="Команда снятия карантина macOS" aria-expanded="false" aria-controls="popover-macos">
+                  <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
+                  </svg>
+                </button>
                 <span class="info-popover" id="popover-macos" role="tooltip" hidden>При ручной установке ad-hoc подписанных Universal-бандлов выполните <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3</span> и <span class="path-code">xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap</span>.</span>
               </span>
             </li>
             <li>
               <strong>Linux x64:</strong> установите <span class="path-code">.deb</span>, соберите <span class="path-code">PKGBUILD</span> либо распакуйте <span class="path-code">.tar.zst</span>/<span class="path-code">.tar.gz</span> и запустите <span class="path-code">./install.sh</span>.
               <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Способы установки на Linux" aria-expanded="false" aria-controls="popover-linux">?</button>
+                <button type="button" class="info-btn" aria-label="Способы установки на Linux" aria-expanded="false" aria-controls="popover-linux">
+                  <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
+                  </svg>
+                </button>
                 <span class="info-popover" id="popover-linux" role="tooltip" hidden>Скрипт <span class="path-code">install.sh</span> ставит плагины в <span class="path-code">~/.vst3/</span> и <span class="path-code">~/.clap/</span> без <span class="path-code">sudo</span> и удаляет их по флагу <span class="path-code">--uninstall</span>; в <span class="path-code">packaging/linux/</span> также доступны <span class="path-code">PKGBUILD</span> и <span class="path-code">build-deb.sh</span>.</span>
               </span>
             </li>
@@ -476,9 +497,14 @@
           <div class="install-box">
             <a class="btn-primary" href="https://github.com/thesmiletapes/summertime/releases/download/v0.2.1/summertime-v0.2.1-windows-x64.zip">Скачать summertime v0.2.1</a>
             <p class="install-note">
-              <span>Готовый релиз для Windows 11 x64; сборка для macOS Universal и Linux x64 готовится к v0.3.0.</span>
+              Готовый релиз для Windows 11 x64; сборка для macOS Universal и Linux x64 готовится к v0.3.0.
               <span class="info-wrap">
-                <button type="button" class="info-btn" aria-label="Состав архива и лицензия" aria-expanded="false" aria-controls="popover-archive">?</button>
+                <button type="button" class="info-btn" aria-label="Состав архива и лицензия" aria-expanded="false" aria-controls="popover-archive">
+                  <svg class="info-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5.6 5.6a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="8" cy="12.5" r="0.9" fill="currentColor"/>
+                  </svg>
+                </button>
                 <span class="info-popover" id="popover-archive" role="tooltip" hidden>Внутри архива: бандлы VST3 и CLAP (5.2 МБ), открытый код на Rust под лицензией MIT.</span>
               </span>
             </p>
