@@ -117,7 +117,7 @@ jobs:
           PY
 
       - name: Upload extracted release notes
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: release-notes
           path: release-notes.md
@@ -218,7 +218,7 @@ jobs:
           Start-Process -FilePath "C:\Program Files\thesmiletapes\summertime\unins000.exe" -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: dist-windows
           path: target/dist/*
@@ -314,7 +314,7 @@ jobs:
           codesign --verify --deep --strict "/Library/Audio/Plug-Ins/CLAP/summertime.clap"
 
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: dist-macos
           path: target/dist/*
@@ -407,7 +407,7 @@ jobs:
           bash packaging/linux/build-tar.sh "$VER"
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: dist-linux
           path: target/dist/*
@@ -421,13 +421,13 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Download release notes
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: release-notes
           path: .
 
       - name: Download platform artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           pattern: dist-*
           path: dist
@@ -460,7 +460,7 @@ jobs:
           cat dist/SHA256SUMS.txt
 
       - name: Upload combined dry-run release bundle
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: release-bundle-${{ needs.preflight.outputs.tag }}
           path: |
