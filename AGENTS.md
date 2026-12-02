@@ -99,6 +99,7 @@ npm run lint
 ```
 
 Скрипт `npm run lint` запускает проверки `html-validate`, `stylelint` и `eslint` для `site/`.
+Медиа для сайта (`pipeline.png`, `demo_presets.webm`) хранятся в `docs/public/`, обновляются из `.mp4` через `powershell -ExecutionPolicy Bypass -File scripts/sync-media.ps1` и автоматически копируются в `site/assets/media/` при деплое `pages.yml`.
 
 ### ДЛЯ MARKDOWN (ПРИ ЛЮБОМ ИЗМЕНЕНИИ .MD)
 
