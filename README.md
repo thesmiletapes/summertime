@@ -87,35 +87,34 @@
 
 ## УСТАНОВКА (WINDOWS 11 X64)
 
-Плагин поддерживает раскладки `2 -> 2` (Stereo), `1 -> 2` (Mono-to-Stereo) и `1 -> 1` (True Mono). Для установки из релизного архива:
+Плагин поддерживает раскладки `2 -> 2` (Stereo), `1 -> 2` (Mono-to-Stereo) и `1 -> 1` (True Mono):
 
-1. Скопируйте бандл `summertime.vst3` в системную папку VST3:
-   `C:\Program Files\Common Files\VST3`
-2. Скопируйте файл `summertime.clap` в системную папку CLAP:
-   `C:\Program Files\Common Files\CLAP`
-3. Выполните повторное сканирование плагинов в вашей DAW.
+- **Инсталлятор (`.exe`):** запустите `summertime-*-windows-x64-setup.exe` и выберите компоненты (`VST3` и/или `CLAP`). Мастер ставит бандлы в `C:\Program Files\Common Files\VST3` и `C:\Program Files\Common Files\CLAP`, перед записью проверяет запущенные DAW и создает папку пресетов `%APPDATA%\thesmiletapes\summertime\presets\` без удаления пресетов при деинсталляции. Сценарий Inno Setup: `packaging/windows/summertime.iss`.
+- **Ручная установка из `.zip`:** скопируйте `summertime.vst3` в `C:\Program Files\Common Files\VST3` и `summertime.clap` в `C:\Program Files\Common Files\CLAP`.
+
+После установки выполните повторное сканирование плагинов в вашей DAW.
 
 ## УСТАНОВКА (MACOS UNIVERSAL)
 
-Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`codesign -s -`), поэтому после копирования необходимо снять атрибут карантина:
+Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`codesign -s -`):
 
-1. Скопируйте `summertime.vst3` в `~/Library/Audio/Plug-Ins/VST3/` и `summertime.clap` в `~/Library/Audio/Plug-Ins/CLAP/`.
-2. Снимите карантин macOS в терминале:
+- **Инсталлятор (`.pkg`):** запустите `summertime-*-macos-universal.pkg` и выберите форматы (`VST3` в `/Library/Audio/Plug-Ins/VST3/`, `CLAP` в `/Library/Audio/Plug-Ins/CLAP/`). Скрипт сборки: `packaging/macos/build_pkg.sh`.
+- **Ручная установка из `.zip`:** скопируйте `summertime.vst3` в `~/Library/Audio/Plug-Ins/VST3/` и `summertime.clap` в `~/Library/Audio/Plug-Ins/CLAP/`, затем снимите карантин в терминале:
 
     ```bash
     xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3
     xattr -cr ~/Library/Audio/Plug-Ins/CLAP/summertime.clap
     ```
 
-3. Выполните повторное сканирование плагинов в вашей DAW.
+После установки выполните повторное сканирование плагинов в вашей DAW.
 
 ## УСТАНОВКА (LINUX X64)
 
-Поддерживается ручная установка в пользовательские (`~/.vst3/`, `~/.clap/`) или системные (`/usr/lib/vst3/`, `/usr/lib/clap/`) каталоги, а также пакеты из `packaging/linux/`:
+Поддерживается системная установка (`/usr/lib/vst3/`, `/usr/lib/clap/`) и пользовательская (`~/.vst3/`, `~/.clap/`) через пакеты и скрипты из `packaging/linux/`:
 
 - **Arch Linux / CachyOS:** сборка и установка через `packaging/linux/PKGBUILD` (`makepkg -si`).
-- **Ubuntu / Debian:** сборка `.deb` через `packaging/linux/build-deb.sh` и установка в `/usr/lib/vst3/` и `/usr/lib/clap/`.
-- **Универсальный архив:** сборка `.tar.zst` / `.tar.gz` через `packaging/linux/build-tar.sh` для распаковки в `~/.vst3/` и `~/.clap/`.
+- **Ubuntu / Debian:** сборка `.deb` через `packaging/linux/build-deb.sh` и установка через `sudo dpkg -i summertime_*_amd64.deb`.
+- **Универсальный архив (`.tar.zst` / `.tar.gz`):** сборка через `packaging/linux/build-tar.sh`; после распаковки запустите `./install.sh` (ставит в `~/.vst3/` и `~/.clap/` без `sudo`) или `./install.sh --uninstall` для удаления.
 
 После установки выполните повторное сканирование плагинов в вашей DAW.
 
