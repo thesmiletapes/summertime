@@ -1,0 +1,22 @@
+pkgbase = summertime-bin
+	pkgdesc = Minimalist lo-fi VST3/CLAP audio plugin
+	pkgver = 0.3.0
+	pkgrel = 1
+	url = https://github.com/thesmiletapes/summertime
+	arch = x86_64
+	groups = pro-audio
+	groups = vst3-plugins
+	groups = clap-plugins
+	license = MIT
+	depends = glibc
+	depends = gcc-libs
+	depends = libglvnd
+	depends = libx11
+	depends = libxcursor
+	depends = libxcb
+	provides = summertime
+	conflicts = summertime
+	source = summertime-0.3.0-linux-x86_64.tar.zst::https://github.com/thesmiletapes/summertime/releases/download/v0.3.0/summertime-0.3.0-linux-x86_64.tar.zst
+	sha256sums = 0000000000000000000000000000000000000000000000000000000000000000
+
+pkgname = summertime-bin
