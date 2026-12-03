@@ -160,6 +160,7 @@ jobs:
           }
           if (-not $iscc -or -not (Test-Path $iscc)) { throw "ISCC.exe not found" }
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          Remove-Item -Recurse -Force target\dist -ErrorAction SilentlyContinue
           & $iscc "/DAppVersion=$ver" packaging\windows\summertime.iss
           $exe = "target\dist\summertime-$ver-windows-x64-setup.exe"
           if (-not (Test-Path $exe)) { throw "Installer not found: $exe" }
@@ -248,6 +249,7 @@ jobs:
 
       - name: Build and verify macOS .pkg installer
         run: |
+          rm -rf target/dist
           bash packaging/macos/build_pkg.sh
           PKG_FILE=$(find target/dist -name "summertime-*-macos-universal.pkg" | head -n 1)
           test -n "$PKG_FILE"
@@ -346,6 +348,7 @@ jobs:
 
       - name: Test Linux packaging and installers
         run: |
+          rm -rf target/dist
           bash packaging/linux/build-deb.sh
           DEB_FILE=$(find target/dist -name "summertime_*_amd64.deb" | head -n 1)
           test -n "$DEB_FILE"

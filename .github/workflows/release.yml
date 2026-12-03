@@ -188,6 +188,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ needs.preflight.outputs.version }}"
+          Remove-Item -Recurse -Force target\dist -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path target\dist | Out-Null
           $stage = "target\stage-windows"
           Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
@@ -338,6 +339,7 @@ jobs:
       - name: Package macOS ZIP and .pkg installer
         run: |
           VER="${{ needs.preflight.outputs.version }}"
+          rm -rf target/dist
           mkdir -p target/dist
           STAGE="target/stage-macos"
           rm -rf "$STAGE"
@@ -474,6 +476,7 @@ jobs:
       - name: Build Linux .deb and .tar.zst packages
         run: |
           VER="${{ needs.preflight.outputs.version }}"
+          rm -rf target/dist
           bash packaging/linux/build-deb.sh "$VER"
           bash packaging/linux/build-tar.sh "$VER"
 
