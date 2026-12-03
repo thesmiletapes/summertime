@@ -773,3 +773,15 @@ jobs:
           else
             echo "Homebrew tap already up to date for ${VER}"
           fi
+
+  deploy-pages:
+    name: Deploy GitHub Pages
+    needs: [preflight, release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(needs.preflight.outputs.tag, '-')
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      release_tag: ${{ needs.preflight.outputs.tag }}

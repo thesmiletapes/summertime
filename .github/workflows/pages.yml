@@ -6,6 +6,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "Release tag to inject into site metadata"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -55,15 +61,13 @@ jobs:
       - name: Inject latest release metadata into site
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
         run: |
           node - <<'JS'
           import fs from "node:fs";
 
           const repo = process.env.GITHUB_REPOSITORY;
           const token = process.env.GITHUB_TOKEN;
-          const eventName = process.env.EVENT_NAME;
           const eventTag = process.env.RELEASE_TAG;
 
           const headers = {
@@ -72,7 +76,7 @@ jobs:
             ...(token ? { "Authorization": `Bearer ${token}` } : {}),
           };
 
-          const apiUrl = eventName === "release" && eventTag
+          const apiUrl = eventTag
             ? `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(eventTag)}`
             : `https://api.github.com/repos/${repo}/releases/latest`;
 
