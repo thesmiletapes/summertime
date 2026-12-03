@@ -1,10 +1,9 @@
 use std::cmp::Ordering;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{mpsc, Arc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -314,18 +313,6 @@ pub fn is_allowed_url(url: &str) -> bool {
     }
 }
 
-fn split_https_url(url: &str) -> Option<(String, String)> {
-    if !is_allowed_url(url) {
-        return None;
-    }
-    let rest = url.strip_prefix("https://")?;
-    let (host, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
-    Some((host.to_ascii_lowercase(), path.to_owned()))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreId {
     Numeric(u64),
@@ -581,7 +568,22 @@ pub fn parse_sha256sums(content: &str, target_filename: &str) -> Option<String> 
 mod platform {
     use super::*;
     use std::ffi::c_void;
+    use std::fs::File;
+    use std::io::Write;
     use std::ptr;
+    use std::time::Instant;
+
+    fn split_https_url(url: &str) -> Option<(String, String)> {
+        if !is_allowed_url(url) {
+            return None;
+        }
+        let rest = url.strip_prefix("https://")?;
+        let (host, path) = match rest.find('/') {
+            Some(idx) => (&rest[..idx], &rest[idx..]),
+            None => (rest, "/"),
+        };
+        Some((host.to_ascii_lowercase(), path.to_owned()))
+    }
 
     type Hinternet = *mut c_void;
     type BcryptAlgHandle = *mut c_void;
