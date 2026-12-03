@@ -1,0 +1,227 @@
+name: AUv2 Wrapper Spike
+
+on:
+  workflow_dispatch:
+    inputs:
+      clap_wrapper_ref:
+        description: "free-audio/clap-wrapper git ref (branch or tag)"
+        required: false
+        default: "main"
+
+concurrency:
+  group: auv2-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  auv2-spike:
+    name: Build and Validate AUv2 Wrapper Spike (macOS Universal)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Apple targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-auv2-spike-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-auv2-spike-cargo-
+            ${{ runner.os }}-cargo-
+
+      - name: Build Universal CLAP bundle
+        run: |
+          cargo xtask universal-macos
+          test -d target/universal-macos/summertime.clap
+          file target/universal-macos/summertime.clap/Contents/MacOS/summertime | grep -q "universal binary"
+
+      - name: Clone and build free-audio/clap-wrapper AUv2 (.component)
+        id: build-auv2
+        run: |
+          set -euo pipefail
+
+          VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if [[ -z "$VER" ]]; then
+            echo "error: failed to read version from Cargo.toml" >&2
+            exit 1
+          fi
+
+          CLAP_BUNDLE="${GITHUB_WORKSPACE}/target/universal-macos/summertime.clap"
+          SPIKE_DIR="${RUNNER_TEMP}/auv2-spike"
+          REPORT_DIR="${SPIKE_DIR}/report"
+          rm -rf "$SPIKE_DIR"
+          mkdir -p "$SPIKE_DIR/project" "$SPIKE_DIR/build/out/summertime.component/Contents/PlugIns" "$REPORT_DIR"
+
+          WRAPPER_REF="${{ inputs.clap_wrapper_ref }}"
+          if [[ -z "$WRAPPER_REF" ]]; then
+            WRAPPER_REF="main"
+          fi
+
+          git clone --depth 1 --branch "$WRAPPER_REF" https://github.com/free-audio/clap-wrapper.git "$SPIKE_DIR/clap-wrapper"
+          WRAPPER_SHA="$(git -C "$SPIKE_DIR/clap-wrapper" rev-parse --short HEAD)"
+
+          cat > "$SPIKE_DIR/project/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.21)
+          project(summertime_auv2_spike LANGUAGES C CXX OBJC OBJCXX VERSION ${VER})
+
+          set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
+          set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
+          set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES ON CACHE BOOL "" FORCE)
+
+          add_subdirectory("${SPIKE_DIR}/clap-wrapper" clap-wrapper)
+
+          add_library(summertime_auv2 MODULE)
+          set_target_properties(summertime_auv2 PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY "${SPIKE_DIR}/build/out"
+          )
+
+          target_add_auv2_wrapper(
+            TARGET summertime_auv2
+            OUTPUT_NAME "summertime"
+            BUNDLE_IDENTIFIER "com.thesmiletapes.summertime"
+            BUNDLE_VERSION "${VER}"
+            INSTRUMENT_TYPE "aufx"
+            MANUFACTURER_NAME "thesmiletapes"
+            MANUFACTURER_CODE "SmTp"
+            SUBTYPE_CODE "SmTm"
+            MACOS_EMBEDDED_CLAP_LOCATION "${CLAP_BUNDLE}"
+          )
+          EOF
+
+          BUILD_START="$(date +%s)"
+          cmake -S "$SPIKE_DIR/project" -B "$SPIKE_DIR/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$SPIKE_DIR/build" --config Release --target summertime_auv2 --parallel
+          BUILD_END="$(date +%s)"
+          BUILD_SECS=$((BUILD_END - BUILD_START))
+
+          COMPONENT_PATH="$(find "$SPIKE_DIR/build" -name "summertime.component" -type d | head -n1)"
+          if [[ -z "$COMPONENT_PATH" || ! -d "$COMPONENT_PATH" ]]; then
+            echo "error: summertime.component was not produced" >&2
+            exit 1
+          fi
+
+          if [[ ! -f "$COMPONENT_PATH/Contents/Info.plist" ]]; then
+            PLIST_GEN="$(find "$SPIKE_DIR/build" -name "auv2_Info.plist" -type f | head -n1)"
+            if [[ -n "$PLIST_GEN" ]]; then
+              cp "$PLIST_GEN" "$COMPONENT_PATH/Contents/Info.plist"
+            fi
+          fi
+
+          if [[ ! -d "$COMPONENT_PATH/Contents/PlugIns/summertime.clap" ]]; then
+            mkdir -p "$COMPONENT_PATH/Contents/PlugIns"
+            ditto "$CLAP_BUNDLE" "$COMPONENT_PATH/Contents/PlugIns/summertime.clap"
+          fi
+
+          codesign -s - --force --deep "$COMPONENT_PATH"
+          codesign --verify --deep --strict "$COMPONENT_PATH"
+
+          CLAP_SIZE_HUMAN="$(du -sh "$CLAP_BUNDLE" | awk '{print $1}')"
+          CLAP_SIZE_KB="$(du -sk "$CLAP_BUNDLE" | awk '{print $1}')"
+          COMP_SIZE_HUMAN="$(du -sh "$COMPONENT_PATH" | awk '{print $1}')"
+          COMP_SIZE_KB="$(du -sk "$COMPONENT_PATH" | awk '{print $1}')"
+          WRAPPER_BIN_INFO="$(file "$COMPONENT_PATH/Contents/MacOS/summertime")"
+          WRAPPER_LIPO_INFO="$(lipo -info "$COMPONENT_PATH/Contents/MacOS/summertime")"
+
+          cp "$COMPONENT_PATH/Contents/Info.plist" "$REPORT_DIR/Info.plist"
+
+          {
+            echo "version=$VER"
+            echo "wrapper_ref=$WRAPPER_REF"
+            echo "wrapper_sha=$WRAPPER_SHA"
+            echo "build_seconds=$BUILD_SECS"
+            echo "clap_size_human=$CLAP_SIZE_HUMAN"
+            echo "clap_size_kb=$CLAP_SIZE_KB"
+            echo "component_size_human=$COMP_SIZE_HUMAN"
+            echo "component_size_kb=$COMP_SIZE_KB"
+            echo "component_path=$COMPONENT_PATH"
+            echo "wrapper_bin_info=$WRAPPER_BIN_INFO"
+            echo "wrapper_lipo_info=$WRAPPER_LIPO_INFO"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run auval and generate spike report
+        id: run-auval
+        run: |
+          set -uo pipefail
+
+          SPIKE_DIR="${RUNNER_TEMP}/auv2-spike"
+          REPORT_DIR="${SPIKE_DIR}/report"
+          COMPONENT_PATH="${{ steps.build-auv2.outputs.component_path }}"
+          INSTALL_DIR="${HOME}/Library/Audio/Plug-Ins/Components"
+
+          mkdir -p "$INSTALL_DIR"
+          rm -rf "$INSTALL_DIR/summertime.component"
+          ditto "$COMPONENT_PATH" "$INSTALL_DIR/summertime.component"
+          killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+
+          if command -v auval >/dev/null 2>&1; then
+            AUVAL_BIN="$(command -v auval)"
+
+            set +e
+            auval -a > "$REPORT_DIR/auval-list.txt" 2>&1
+            AUVAL_LIST_RC=$?
+
+            auval -v aufx SmTm SmTp > "$REPORT_DIR/auval-validate.txt" 2>&1
+            AUVAL_VAL_RC=$?
+            set -e
+          else
+            AUVAL_BIN="not found"
+            AUVAL_LIST_RC=127
+            AUVAL_VAL_RC=127
+            echo "auval binary not found on runner" > "$REPORT_DIR/auval-list.txt"
+            echo "auval binary not found on runner" > "$REPORT_DIR/auval-validate.txt"
+          fi
+
+          AUVAL_ENTRY="$(grep -E "SmTm|summertime" "$REPORT_DIR/auval-list.txt" || true)"
+
+          cat > "$REPORT_DIR/auv2-spike-report.md" <<EOF
+          # AUV2 WRAPPER SPIKE REPORT
+
+          - Version: \`${{ steps.build-auv2.outputs.version }}\`
+          - clap-wrapper: \`${{ steps.build-auv2.outputs.wrapper_ref }}\` (\`${{ steps.build-auv2.outputs.wrapper_sha }}\`)
+          - CMake build duration (s): \`${{ steps.build-auv2.outputs.build_seconds }}\`
+          - Universal CLAP size: \`${{ steps.build-auv2.outputs.clap_size_human }}\` (\`${{ steps.build-auv2.outputs.clap_size_kb }} KiB\`)
+          - Universal AUv2 .component size (incl. embedded .clap): \`${{ steps.build-auv2.outputs.component_size_human }}\` (\`${{ steps.build-auv2.outputs.component_size_kb }} KiB\`)
+          - Wrapper Mach-O info: \`${{ steps.build-auv2.outputs.wrapper_lipo_info }}\`
+          - auval path: \`${AUVAL_BIN}\`
+          - auval -a exit code: \`${AUVAL_LIST_RC}\`
+          - auval -v aufx SmTm SmTp exit code: \`${AUVAL_VAL_RC}\`
+
+          ## AUV2 REGISTRATION MATCH
+
+          \`\`\`text
+          ${AUVAL_ENTRY:-<no matching entry found in auval -a>}
+          \`\`\`
+
+          ## AUVAL VALIDATION OUTPUT
+
+          \`\`\`text
+          $(cat "$REPORT_DIR/auval-validate.txt")
+          \`\`\`
+          EOF
+
+          cat "$REPORT_DIR/auv2-spike-report.md"
+          cat "$REPORT_DIR/auv2-spike-report.md" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "auval_list_rc=$AUVAL_LIST_RC" >> "$GITHUB_OUTPUT"
+          echo "auval_val_rc=$AUVAL_VAL_RC" >> "$GITHUB_OUTPUT"
+
+      - name: Upload AUv2 spike report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: auv2-spike-report
+          path: ${{ runner.temp }}/auv2-spike/report/*
+          if-no-files-found: warn
