@@ -23,6 +23,10 @@ use crate::ui_theme::{
     ACCENT_DUST, ACCENT_NOISE, ACCENT_WARMTH, ACCENT_WOBBLE, BG_CARD, BG_PAPER, BG_PAPER_RGBA,
     INK_PRIMARY, INK_SECONDARY, MINT_OK, PEACH_CLIP, TRACK_BG,
 };
+use crate::updater::{
+    open_release_page, spawn_check_updates, spawn_download_and_install, CheckOutcome, ReleaseInfo,
+    UpdateError, WorkerResult, CURRENT_VERSION, RELEASES_PAGE_URL,
+};
 use crate::user_presets::{
     delete_user_preset, load_user_presets, open_presets_folder, spawn_save_preset_dialog,
     UserPreset,
@@ -73,9 +77,35 @@ pub struct SummertimeEditor {
     save_btn_alpha: f32,
     help_hover_t: f32,
     size_hover_t: f32,
+    title_hover_t: f32,
+    update_modal: Option<UpdateModalState>,
+    update_worker: Option<UpdateWorker>,
     undo_stack: Vec<SummertimeParams>,
     redo_stack: Vec<SummertimeParams>,
     gesture_start_snapshot: Option<SummertimeParams>,
+}
+
+enum UpdateModalState {
+    Prompt,
+    Checking,
+    UpToDate,
+    Available(ReleaseInfo),
+    Downloading {
+        version: String,
+        release_url: String,
+    },
+    InstallerLaunched {
+        version: String,
+    },
+    Error {
+        message: String,
+        release_url: String,
+    },
+}
+
+struct UpdateWorker {
+    rx: std::sync::mpsc::Receiver<WorkerResult>,
+    cancel: Arc<AtomicBool>,
 }
 
 struct OpenEditorState {
@@ -265,9 +295,62 @@ impl SummertimeEditor {
             save_btn_alpha,
             help_hover_t: 0.0,
             size_hover_t: 0.0,
+            title_hover_t: 0.0,
+            update_modal: None,
+            update_worker: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             gesture_start_snapshot: None,
+        }
+    }
+
+    fn close_update_modal(&mut self) {
+        close_update_modal_state(&mut self.update_modal, &mut self.update_worker);
+    }
+
+    fn poll_update_worker(&mut self) {
+        let Some(worker) = &self.update_worker else {
+            return;
+        };
+        match worker.rx.try_recv() {
+            Ok(WorkerResult::Check(res)) => {
+                self.update_worker = None;
+                self.update_modal = match res {
+                    Ok(CheckOutcome::UpToDate) => Some(UpdateModalState::UpToDate),
+                    Ok(CheckOutcome::UpdateAvailable(info)) => {
+                        Some(UpdateModalState::Available(info))
+                    }
+                    Err(UpdateError::Cancelled) => None,
+                    Err(err) => Some(UpdateModalState::Error {
+                        message: err.user_message().to_owned(),
+                        release_url: RELEASES_PAGE_URL.to_owned(),
+                    }),
+                };
+            }
+            Ok(WorkerResult::DownloadAndLaunch(res)) => {
+                self.update_worker = None;
+                let fallback_url = match &self.update_modal {
+                    Some(UpdateModalState::Downloading { release_url, .. }) => release_url.clone(),
+                    Some(UpdateModalState::Available(info)) => info.html_url.clone(),
+                    _ => RELEASES_PAGE_URL.to_owned(),
+                };
+                self.update_modal = match res {
+                    Ok(version) => Some(UpdateModalState::InstallerLaunched { version }),
+                    Err(UpdateError::Cancelled) => None,
+                    Err(err) => Some(UpdateModalState::Error {
+                        message: err.user_message().to_owned(),
+                        release_url: fallback_url,
+                    }),
+                };
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.update_worker = None;
+                self.update_modal = Some(UpdateModalState::Error {
+                    message: "update check failed".to_owned(),
+                    release_url: RELEASES_PAGE_URL.to_owned(),
+                });
+            }
         }
     }
 
@@ -320,9 +403,11 @@ impl NiceEguiApp for SummertimeEditor {
         self.open_state = None;
         self.preset_dropdown_open = false;
         self.pending_delete_user_preset = None;
+        self.close_update_modal();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+        self.poll_update_worker();
         let Some(state) = self.open_state.as_mut() else {
             return;
         };
@@ -422,17 +507,35 @@ impl NiceEguiApp for SummertimeEditor {
                     preset_display.label.as_ref(),
                     self.preset_dropdown_open,
                     self.save_btn_alpha,
+                    self.update_modal.is_some(),
+                    &mut self.title_hover_t,
+                    dt,
                 );
+                if self.title_hover_t > 0.01 && self.title_hover_t < 0.99 {
+                    animating = true;
+                }
 
                 let mut toggled_dropdown = false;
                 match header_action {
                     HeaderAction::None => {}
+                    HeaderAction::ToggleUpdateModal => {
+                        self.preset_dropdown_open = false;
+                        if self.update_modal.is_some() {
+                            close_update_modal_state(
+                                &mut self.update_modal,
+                                &mut self.update_worker,
+                            );
+                        } else {
+                            self.update_modal = Some(UpdateModalState::Prompt);
+                        }
+                    }
                     HeaderAction::PrevPreset => {
                         let target_idx = next_preset_index(self.last_preset_idx, -1);
                         apply_preset(&self.params, &setter, &PRESETS[target_idx], lock_out);
                         self.last_preset_idx = Some(target_idx);
                         self.last_user_preset_name = None;
                         self.preset_dropdown_open = false;
+                        close_update_modal_state(&mut self.update_modal, &mut self.update_worker);
                         preset_applied = true;
                         discrete_changed = true;
                     }
@@ -442,11 +545,18 @@ impl NiceEguiApp for SummertimeEditor {
                         self.last_preset_idx = Some(target_idx);
                         self.last_user_preset_name = None;
                         self.preset_dropdown_open = false;
+                        close_update_modal_state(&mut self.update_modal, &mut self.update_worker);
                         preset_applied = true;
                         discrete_changed = true;
                     }
                     HeaderAction::ToggleDropdown => {
                         self.preset_dropdown_open = !self.preset_dropdown_open;
+                        if self.preset_dropdown_open {
+                            close_update_modal_state(
+                                &mut self.update_modal,
+                                &mut self.update_worker,
+                            );
+                        }
                         toggled_dropdown = true;
                     }
                     HeaderAction::SavePreset => {
@@ -546,6 +656,59 @@ impl NiceEguiApp for SummertimeEditor {
                     }
                 }
 
+                if let Some(modal_state) = &self.update_modal {
+                    let modal_action = draw_update_modal(ui, modal_state);
+                    match modal_action {
+                        UpdateModalAction::None => {}
+                        UpdateModalAction::Close => close_update_modal_state(
+                            &mut self.update_modal,
+                            &mut self.update_worker,
+                        ),
+                        UpdateModalAction::StartCheck => {
+                            close_update_modal_state(
+                                &mut self.update_modal,
+                                &mut self.update_worker,
+                            );
+                            let cancel = Arc::new(AtomicBool::new(false));
+                            let rx = spawn_check_updates(cancel.clone(), ui.ctx().clone());
+                            self.update_worker = Some(UpdateWorker { rx, cancel });
+                            self.update_modal = Some(UpdateModalState::Checking);
+                        }
+                        UpdateModalAction::DownloadAndInstall => {
+                            if let Some(UpdateModalState::Available(release)) =
+                                self.update_modal.take()
+                            {
+                                let version = release.version.clone();
+                                let release_url = release.html_url.clone();
+                                let cancel = Arc::new(AtomicBool::new(false));
+                                let rx = spawn_download_and_install(
+                                    release,
+                                    cancel.clone(),
+                                    ui.ctx().clone(),
+                                );
+                                self.update_worker = Some(UpdateWorker { rx, cancel });
+                                self.update_modal = Some(UpdateModalState::Downloading {
+                                    version,
+                                    release_url,
+                                });
+                            }
+                        }
+                        UpdateModalAction::OpenReleasePage(url) => {
+                            if let Err(err) = open_release_page(&url) {
+                                self.update_modal = Some(UpdateModalState::Error {
+                                    message: err.user_message().to_owned(),
+                                    release_url: url,
+                                });
+                            } else {
+                                close_update_modal_state(
+                                    &mut self.update_modal,
+                                    &mut self.update_worker,
+                                );
+                            }
+                        }
+                    }
+                }
+
                 let mut requested_next_size = false;
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -611,6 +774,9 @@ impl NiceEguiApp for SummertimeEditor {
             || preset_applied
         {
             ui.ctx().request_repaint();
+        } else if self.update_worker.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
         }
     }
 }
@@ -637,6 +803,7 @@ fn draw_subtle_rule(ui: &mut egui::Ui) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeaderAction {
     None,
+    ToggleUpdateModal,
     PrevPreset,
     NextPreset,
     ToggleDropdown,
@@ -652,15 +819,46 @@ enum DropdownAction {
     OpenFolder,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_header(
     ui: &mut egui::Ui,
     out_meter: f32,
     preset_label: &str,
     dropdown_open: bool,
     save_btn_alpha: f32,
+    update_open: bool,
+    title_hover_t: &mut f32,
+    dt: f32,
 ) -> (egui::Rect, HeaderAction) {
     let (header_rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
+
+    let title_font = egui::FontId::proportional(16.5);
+    let title_galley =
+        ui.painter()
+            .layout_no_wrap("summertime".to_owned(), title_font, INK_PRIMARY);
+    let title_text_pos = egui::pos2(
+        header_rect.left(),
+        header_rect.center().y - title_galley.size().y * 0.5,
+    );
+    let title_hit_rect = egui::Rect::from_min_size(title_text_pos, title_galley.size())
+        .expand2(egui::vec2(6.0, 3.0));
+    let title_resp = ui
+        .interact(
+            title_hit_rect,
+            ui.make_persistent_id("summertime_title_btn"),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let title_target = if update_open || title_resp.hovered() {
+        1.0
+    } else {
+        0.0
+    };
+    *title_hover_t += (title_target - *title_hover_t) * (1.0 - (-dt * 14.0).exp());
+    if (*title_hover_t - title_target).abs() <= 1e-3 {
+        *title_hover_t = title_target;
+    }
 
     let preset_rect = egui::Rect::from_center_size(
         header_rect.center(),
@@ -710,7 +908,9 @@ fn draw_header(
         None
     };
 
-    let action = if left_resp.clicked() {
+    let action = if title_resp.clicked() {
+        HeaderAction::ToggleUpdateModal
+    } else if left_resp.clicked() {
         HeaderAction::PrevPreset
     } else if right_resp.clicked() {
         HeaderAction::NextPreset
@@ -724,13 +924,20 @@ fn draw_header(
 
     let painter = ui.painter();
 
-    painter.text(
-        egui::pos2(header_rect.left(), header_rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        "summertime",
-        egui::FontId::proportional(16.5),
-        INK_PRIMARY,
-    );
+    if *title_hover_t > 0.01 {
+        painter.rect_filled(
+            title_hit_rect,
+            egui::CornerRadius::same(6),
+            BG_CARD.gamma_multiply(*title_hover_t),
+        );
+        painter.rect_stroke(
+            title_hit_rect,
+            egui::CornerRadius::same(6),
+            egui::Stroke::new(1.0, TRACK_BG.gamma_multiply(*title_hover_t)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.galley(title_text_pos, title_galley, INK_PRIMARY);
 
     let pill_border = if dropdown_open || center_resp.hovered() {
         INK_SECONDARY.gamma_multiply(0.55)
@@ -1990,25 +2197,346 @@ fn draw_delete_confirm_modal(ui: &mut egui::Ui, preset_name: &str) -> Option<boo
     area_resp.inner
 }
 
-fn draw_modal_pill_btn(ui: &mut egui::Ui, label: &str, danger: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(76.0, 22.0), egui::Sense::click());
-    let fill = if danger {
-        if resp.hovered() {
-            PEACH_CLIP
-        } else {
-            PEACH_CLIP.gamma_multiply(0.8)
+fn close_update_modal_state(
+    update_modal: &mut Option<UpdateModalState>,
+    update_worker: &mut Option<UpdateWorker>,
+) {
+    if let Some(worker) = update_worker.take() {
+        worker.cancel.store(true, Ordering::Release);
+    }
+    *update_modal = None;
+}
+
+enum UpdateModalAction {
+    None,
+    Close,
+    StartCheck,
+    DownloadAndInstall,
+    OpenReleasePage(String),
+}
+
+#[derive(Clone, Copy)]
+enum ModalBtnStyle {
+    Neutral,
+    Accent,
+    Danger,
+}
+
+fn draw_update_modal(ui: &mut egui::Ui, state: &UpdateModalState) -> UpdateModalAction {
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return UpdateModalAction::Close;
+    }
+
+    let content_rect = ui.ctx().content_rect();
+    let backdrop_resp = egui::Area::new(ui.make_persistent_id("update_modal_backdrop"))
+        .order(egui::Order::Middle)
+        .fixed_pos(content_rect.min)
+        .show(ui.ctx(), |ui| {
+            let (rect, resp) = ui.allocate_exact_size(content_rect.size(), egui::Sense::click());
+            ui.painter().rect_filled(
+                rect,
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(
+                    INK_PRIMARY.r(),
+                    INK_PRIMARY.g(),
+                    INK_PRIMARY.b(),
+                    45,
+                ),
+            );
+            resp
+        })
+        .inner;
+
+    let card_width = 264.0;
+    let card_height = match state {
+        UpdateModalState::Available(info) if info.can_download_installer() => 118.0,
+        UpdateModalState::Downloading { .. } | UpdateModalState::InstallerLaunched { .. } => 114.0,
+        _ => 102.0,
+    };
+    let card_pos = content_rect.center() - egui::vec2(card_width, card_height) * 0.5;
+    let modal_frame = egui::Frame::NONE
+        .fill(BG_PAPER)
+        .stroke(egui::Stroke::new(1.0, TRACK_BG))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .shadow(egui::Shadow {
+            offset: [0, 4],
+            blur: 14,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(32),
+        });
+
+    let area_resp = egui::Area::new(ui.make_persistent_id("update_checker_modal"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(card_pos)
+        .show(ui.ctx(), |ui| {
+            modal_frame
+                .show(ui, |ui| {
+                    ui.set_width(card_width - 28.0);
+                    let mut action = UpdateModalAction::None;
+                    ui.vertical_centered(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("summertime v{CURRENT_VERSION}"))
+                                    .family(egui::FontFamily::Monospace)
+                                    .size(10.0)
+                                    .color(INK_SECONDARY),
+                            )
+                            .selectable(false),
+                        );
+                        ui.add_space(4.0);
+                        action = draw_update_modal_body(ui, state);
+                    });
+                    action
+                })
+                .inner
+        });
+
+    if area_resp.inner != UpdateModalAction::None {
+        return area_resp.inner;
+    }
+
+    let allow_outside_close = !matches!(
+        state,
+        UpdateModalState::Checking | UpdateModalState::Downloading { .. }
+    );
+    if allow_outside_close && backdrop_resp.clicked() {
+        return UpdateModalAction::Close;
+    }
+
+    UpdateModalAction::None
+}
+
+impl PartialEq for UpdateModalAction {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::None, Self::None)
+            | (Self::Close, Self::Close)
+            | (Self::StartCheck, Self::StartCheck)
+            | (Self::DownloadAndInstall, Self::DownloadAndInstall) => true,
+            (Self::OpenReleasePage(a), Self::OpenReleasePage(b)) => a == b,
+            _ => false,
         }
-    } else if resp.hovered() {
-        TRACK_BG
+    }
+}
+
+fn draw_update_modal_body(ui: &mut egui::Ui, state: &UpdateModalState) -> UpdateModalAction {
+    match state {
+        UpdateModalState::Prompt => {
+            draw_modal_title(ui, "check for updates?");
+            ui.add_space(12.0);
+            let mut action = UpdateModalAction::None;
+            draw_modal_two_buttons(
+                ui,
+                ("cancel", 76.0, ModalBtnStyle::Neutral),
+                ("check", 76.0, ModalBtnStyle::Accent),
+                |clicked_left| {
+                    action = if clicked_left {
+                        UpdateModalAction::Close
+                    } else {
+                        UpdateModalAction::StartCheck
+                    };
+                },
+            );
+            action
+        }
+        UpdateModalState::Checking => {
+            let dots = loading_dots(ui.input(|i| i.time));
+            draw_modal_title(ui, &format!("checking for updates{dots}"));
+            ui.add_space(12.0);
+            if draw_modal_pill_btn_sized(ui, "cancel", 88.0, ModalBtnStyle::Neutral) {
+                UpdateModalAction::Close
+            } else {
+                UpdateModalAction::None
+            }
+        }
+        UpdateModalState::UpToDate => {
+            draw_modal_title(ui, "up to date");
+            ui.add_space(12.0);
+            if draw_modal_pill_btn_sized(ui, "close", 88.0, ModalBtnStyle::Neutral) {
+                UpdateModalAction::Close
+            } else {
+                UpdateModalAction::None
+            }
+        }
+        UpdateModalState::Available(info) => {
+            draw_modal_title(ui, &format!("v{} available", info.version));
+            let mut action = UpdateModalAction::None;
+            if info.can_download_installer() {
+                ui.add_space(4.0);
+                draw_modal_note(ui, "close your DAW before installing");
+                ui.add_space(10.0);
+                draw_modal_two_buttons(
+                    ui,
+                    ("cancel", 72.0, ModalBtnStyle::Neutral),
+                    ("download & install", 128.0, ModalBtnStyle::Accent),
+                    |clicked_left| {
+                        action = if clicked_left {
+                            UpdateModalAction::Close
+                        } else {
+                            UpdateModalAction::DownloadAndInstall
+                        };
+                    },
+                );
+            } else {
+                ui.add_space(12.0);
+                draw_modal_two_buttons(
+                    ui,
+                    ("cancel", 72.0, ModalBtnStyle::Neutral),
+                    ("open release page", 128.0, ModalBtnStyle::Accent),
+                    |clicked_left| {
+                        action = if clicked_left {
+                            UpdateModalAction::Close
+                        } else {
+                            UpdateModalAction::OpenReleasePage(info.html_url.clone())
+                        };
+                    },
+                );
+            }
+            action
+        }
+        UpdateModalState::Downloading { version, .. } => {
+            let dots = loading_dots(ui.input(|i| i.time));
+            draw_modal_title(ui, &format!("downloading v{version}{dots}"));
+            ui.add_space(4.0);
+            draw_modal_note(ui, "verifying sha256");
+            ui.add_space(10.0);
+            if draw_modal_pill_btn_sized(ui, "cancel", 88.0, ModalBtnStyle::Neutral) {
+                UpdateModalAction::Close
+            } else {
+                UpdateModalAction::None
+            }
+        }
+        UpdateModalState::InstallerLaunched { version } => {
+            draw_modal_title(ui, &format!("v{version} installer ready"));
+            ui.add_space(4.0);
+            draw_modal_note(ui, "close your DAW before installing");
+            ui.add_space(10.0);
+            if draw_modal_pill_btn_sized(ui, "close", 88.0, ModalBtnStyle::Accent) {
+                UpdateModalAction::Close
+            } else {
+                UpdateModalAction::None
+            }
+        }
+        UpdateModalState::Error {
+            message,
+            release_url,
+        } => {
+            draw_modal_title(ui, message);
+            ui.add_space(12.0);
+            let mut action = UpdateModalAction::None;
+            draw_modal_two_buttons(
+                ui,
+                ("cancel", 72.0, ModalBtnStyle::Neutral),
+                ("open release page", 128.0, ModalBtnStyle::Accent),
+                |clicked_left| {
+                    action = if clicked_left {
+                        UpdateModalAction::Close
+                    } else {
+                        UpdateModalAction::OpenReleasePage(release_url.clone())
+                    };
+                },
+            );
+            action
+        }
+    }
+}
+
+fn draw_modal_title(ui: &mut egui::Ui, text: &str) {
+    ui.add(
+        egui::Label::new(egui::RichText::new(text).size(12.0).color(INK_PRIMARY)).selectable(false),
+    );
+}
+
+fn draw_modal_note(ui: &mut egui::Ui, text: &str) {
+    ui.add(
+        egui::Label::new(egui::RichText::new(text).size(10.5).color(INK_SECONDARY))
+            .selectable(false),
+    );
+}
+
+fn draw_modal_two_buttons(
+    ui: &mut egui::Ui,
+    left: (&str, f32, ModalBtnStyle),
+    right: (&str, f32, ModalBtnStyle),
+    mut on_click: impl FnMut(bool),
+) {
+    let gap = 10.0;
+    let total_w = left.1 + gap + right.1;
+    let pad_left = ((ui.available_width() - total_w) * 0.5).max(0.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        if pad_left > 0.0 {
+            ui.add_space(pad_left);
+        }
+        if draw_modal_pill_btn_sized(ui, left.0, left.1, left.2) {
+            on_click(true);
+        }
+        ui.add_space(gap);
+        if draw_modal_pill_btn_sized(ui, right.0, right.1, right.2) {
+            on_click(false);
+        }
+    });
+}
+
+fn loading_dots(time_secs: f64) -> &'static str {
+    match ((time_secs * 3.0) as usize) % 4 {
+        0 => "",
+        1 => ".",
+        2 => "..",
+        _ => "...",
+    }
+}
+
+fn draw_modal_pill_btn(ui: &mut egui::Ui, label: &str, danger: bool) -> bool {
+    let style = if danger {
+        ModalBtnStyle::Danger
     } else {
-        BG_CARD
+        ModalBtnStyle::Neutral
+    };
+    draw_modal_pill_btn_sized(ui, label, 76.0, style)
+}
+
+fn draw_modal_pill_btn_sized(
+    ui: &mut egui::Ui,
+    label: &str,
+    width: f32,
+    style: ModalBtnStyle,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
+    let fill = match style {
+        ModalBtnStyle::Danger => {
+            if resp.hovered() {
+                PEACH_CLIP
+            } else {
+                PEACH_CLIP.gamma_multiply(0.8)
+            }
+        }
+        ModalBtnStyle::Accent => {
+            if resp.hovered() {
+                MINT_OK.gamma_multiply(0.38)
+            } else {
+                MINT_OK.gamma_multiply(0.24)
+            }
+        }
+        ModalBtnStyle::Neutral => {
+            if resp.hovered() {
+                TRACK_BG
+            } else {
+                BG_CARD
+            }
+        }
+    };
+    let border = match style {
+        ModalBtnStyle::Accent => MINT_OK.gamma_multiply(0.55),
+        _ => TRACK_BG,
     };
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(11), fill);
     ui.painter().rect_stroke(
         rect,
         egui::CornerRadius::same(11),
-        egui::Stroke::new(1.0, TRACK_BG),
+        egui::Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
     ui.painter().text(

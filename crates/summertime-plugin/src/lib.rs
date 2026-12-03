@@ -4,6 +4,7 @@ pub mod telemetry;
 mod ui_anim;
 mod ui_knob;
 mod ui_theme;
+mod updater;
 mod user_presets;
 
 use std::error::Error;
