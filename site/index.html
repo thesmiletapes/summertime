@@ -639,11 +639,11 @@
               <tr>
                 <td class="support-os" data-label="Система">Linux x64</td>
                 <td class="support-formats" data-label="Форматы">VST3, CLAP</td>
-                <td class="support-installers" data-label="Установщики"><span class="path-code">.tar.zst</span> / <span class="path-code">.deb</span> / <span class="path-code">PKGBUILD</span></td>
+                <td class="support-installers" data-label="Установщики"><span class="path-code">.tar.zst</span> / <span class="path-code">.deb</span> / <span class="path-code">PKGBUILD-bin</span></td>
                 <td data-label="Пакетный менеджер">
                   <div class="cmd-box">
-                    <code class="cmd-code">yay -S summertime-bin</code>
-                    <button type="button" class="cmd-copy-btn" data-copy="yay -S summertime-bin" aria-label="Скопировать команду AUR">Копировать</button>
+                    <code class="cmd-code">curl -fsSLO https://github.com/thesmiletapes/summertime/releases/latest/download/PKGBUILD-bin &amp;&amp; makepkg -p PKGBUILD-bin -si</code>
+                    <button type="button" class="cmd-copy-btn" data-copy="curl -fsSLO https://github.com/thesmiletapes/summertime/releases/latest/download/PKGBUILD-bin &amp;&amp; makepkg -p PKGBUILD-bin -si" aria-label="Скопировать команду makepkg">Копировать</button>
                   </div>
                 </td>
                 <td data-label="SHA256">
@@ -692,7 +692,7 @@
             <details class="faq-item">
               <summary class="faq-q">Linux: куда ставятся плагины из архива и пакетов</summary>
               <div class="faq-a">
-                <p>Архив <span class="path-code">.tar.zst</span> со скриптом <span class="path-code">./install.sh</span> устанавливает бандлы в пользовательские каталоги <span class="path-code">~/.vst3/</span> и <span class="path-code">~/.clap/</span> без прав root. Пакеты <span class="path-code">.deb</span> и <span class="path-code">PKGBUILD</span> (<span class="path-code">yay -S summertime-bin</span>) ставят плагин системно в <span class="path-code">/usr/lib/vst3/</span> и <span class="path-code">/usr/lib/clap/</span>.</p>
+                <p>Архив <span class="path-code">.tar.zst</span> со скриптом <span class="path-code">./install.sh</span> устанавливает бандлы в пользовательские каталоги <span class="path-code">~/.vst3/</span> и <span class="path-code">~/.clap/</span> без прав root. Пакеты <span class="path-code">.deb</span>, <span class="path-code">PKGBUILD-bin</span> (<span class="path-code">makepkg -p PKGBUILD-bin -si</span>, так как регистрация в AUR временно закрыта) и <span class="path-code">PKGBUILD</span> ставят плагин системно в <span class="path-code">/usr/lib/vst3/</span> и <span class="path-code">/usr/lib/clap/</span>.</p>
               </div>
             </details>
 
