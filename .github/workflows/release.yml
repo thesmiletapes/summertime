@@ -634,6 +634,7 @@ jobs:
           pkgbuild = re.sub(r"^pkgrel=.*$", "pkgrel=1", pkgbuild, flags=re.M)
           pkgbuild = re.sub(r"^sha256sums=.*$", f"sha256sums=('{linux_sha}')", pkgbuild, flags=re.M)
           (aur_out / "PKGBUILD").write_text(pkgbuild, encoding="utf-8")
+          (dist / "PKGBUILD-bin").write_text(pkgbuild, encoding="utf-8")
 
           srcinfo = pathlib.Path("packaging/linux/aur-bin/.SRCINFO").read_text(encoding="utf-8")
           srcinfo = re.sub(r"^(\tpkgver = ).*$", rf"\g<1>{ver}", srcinfo, flags=re.M)
@@ -679,6 +680,7 @@ jobs:
             dist/*.tar.*
             dist/*.deb
             dist/PKGBUILD
+            dist/PKGBUILD-bin
             dist/SHA256SUMS.txt
             dist/winget/*.yaml
             dist/homebrew/*.rb
@@ -721,62 +723,6 @@ jobs:
           if (-not (Test-Path "dist\winget")) { throw "Missing dist\winget directory" }
           Invoke-WebRequest -Uri "https://aka.ms/wingetcreate/latest" -OutFile "wingetcreate.exe"
           .\wingetcreate.exe submit "dist\winget" --prtitle "New version: thesmiletapes.summertime version $ver" --no-open
-
-  publish-aur:
-    name: Publish to AUR (summertime-bin)
-    needs: [preflight, release]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(needs.preflight.outputs.tag, '-')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check AUR SSH key
-        id: auth
-        env:
-          AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-        run: |
-          if [ -z "$AUR_KEY" ]; then
-            echo "AUR_SSH_PRIVATE_KEY is not configured; skipping AUR publish."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download release bundle
-        if: steps.auth.outputs.enabled == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: release-bundle-${{ needs.preflight.outputs.tag }}
-          path: .
-
-      - name: Push summertime-bin to AUR
-        if: steps.auth.outputs.enabled == 'true'
-        env:
-          AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-        run: |
-          VER="${{ needs.preflight.outputs.version }}"
-          test -f dist/aur-bin/PKGBUILD
-          test -f dist/aur-bin/.SRCINFO
-
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          KEY_FILE="$(mktemp ~/.ssh/aur_key_XXXXXX)"
-          trap 'rm -f "$KEY_FILE"' EXIT
-          printf '%s\n' "$AUR_KEY" > "$KEY_FILE"
-          chmod 600 "$KEY_FILE"
-          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts
-
-          export GIT_SSH_COMMAND="ssh -i ${KEY_FILE} -o IdentitiesOnly=yes"
-          git clone ssh://aur@aur.archlinux.org/summertime-bin.git aur-repo
-          cp dist/aur-bin/PKGBUILD dist/aur-bin/.SRCINFO aur-repo/
-          cd aur-repo
-          git config user.name "thesmiletapes-ci"
-          git config user.email "ci@users.noreply.github.com"
-          if [ -n "$(git status --porcelain)" ]; then
-            git add PKGBUILD .SRCINFO
-            git commit -m "chore: update summertime-bin to ${VER}"
-            git push origin HEAD:master
-          else
-            echo "AUR repo already up to date for ${VER}"
-          fi
 
   publish-homebrew:
     name: Publish to Homebrew Tap
