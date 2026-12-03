@@ -217,6 +217,49 @@ jobs:
           if (-not (Test-Path "C:\Program Files\Common Files\CLAP\summertime.clap")) { throw "CLAP not installed" }
           Start-Process -FilePath "C:\Program Files\thesmiletapes\summertime\unins000.exe" -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
 
+      - name: Validate winget manifests
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.preflight.outputs.version }}"
+          $exe = "target\dist\summertime-$ver-windows-x64-setup.exe"
+          $sha = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToUpperInvariant()
+          $url = "https://github.com/thesmiletapes/summertime/releases/download/v$ver/summertime-$ver-windows-x64-setup.exe"
+          $notesUrl = "https://github.com/thesmiletapes/summertime/releases/tag/v$ver"
+          $tmp = "target\winget-validate"
+          Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          foreach ($file in Get-ChildItem "packaging\windows\winget\*.yaml") {
+            $text = [System.IO.File]::ReadAllText($file.FullName)
+            $text = [regex]::Replace($text, '(?m)^PackageVersion:.*$', "PackageVersion: $ver")
+            $text = [regex]::Replace($text, '(?m)^(\s*InstallerUrl:).*$', "`$1 $url")
+            $text = [regex]::Replace($text, '(?m)^(\s*InstallerSha256:).*$', "`$1 $sha")
+            $text = [regex]::Replace($text, '(?m)^(\s*ReleaseNotesUrl:).*$', "`$1 $notesUrl")
+            $outPath = Join-Path $tmp $file.Name
+            [System.IO.File]::WriteAllText($outPath, ($text -replace "`r`n", "`n"), $utf8NoBom)
+          }
+
+          $installerYaml = [System.IO.File]::ReadAllText((Join-Path $tmp "thesmiletapes.summertime.installer.yaml"))
+          foreach ($needle in @("thesmiletapes.summertime", "InstallerType: inno", "Architecture: x64", "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", $sha)) {
+            if (-not $installerYaml.Contains($needle)) {
+              throw "Missing expected winget installer content: $needle"
+            }
+          }
+
+          $winget = Get-Command winget -ErrorAction SilentlyContinue
+          if ($winget) {
+            & winget --version 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+              & winget validate --manifest $tmp --disable-interactivity
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } else {
+              Write-Host "winget CLI unavailable in runner session; structural validation passed."
+            }
+          } else {
+            Write-Host "winget CLI not installed; structural validation passed."
+          }
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -313,6 +356,34 @@ jobs:
           codesign --verify --deep --strict "/Library/Audio/Plug-Ins/VST3/summertime.vst3"
           codesign --verify --deep --strict "/Library/Audio/Plug-Ins/CLAP/summertime.clap"
 
+      - name: Validate Homebrew Cask
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          PKG_FILE="target/dist/summertime-${VER}-macos-universal.pkg"
+          PKG_SHA=$(shasum -a 256 "$PKG_FILE" | awk '{print $1}')
+          TMP_CASK=$(mktemp -d)/summertime.rb
+          sed -e "s/^  version \".*\"/  version \"${VER}\"/" \
+              -e "s/^  sha256 \".*\"/  sha256 \"${PKG_SHA}\"/" \
+              packaging/macos/Casks/summertime.rb > "$TMP_CASK"
+
+          ruby -c "$TMP_CASK"
+          ruby - "$TMP_CASK" "$VER" "$PKG_SHA" <<'RB'
+          cask_path, expected_ver, expected_sha = ARGV
+          content = File.read(cask_path)
+          required = [
+            "cask \"summertime\"",
+            "version \"#{expected_ver}\"",
+            "sha256 \"#{expected_sha}\"",
+            "summertime-\#{version}-macos-universal.pkg",
+            "com.thesmiletapes.summertime.vst3.pkg",
+            "com.thesmiletapes.summertime.clap.pkg",
+            "xattr -cr",
+          ]
+          missing = required.reject { |s| content.include?(s) }
+          abort("missing expected cask entries: #{missing.join(', ')}") unless missing.empty?
+          puts "validated Homebrew Cask for v#{expected_ver}"
+          RB
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -406,6 +477,64 @@ jobs:
           bash packaging/linux/build-deb.sh "$VER"
           bash packaging/linux/build-tar.sh "$VER"
 
+      - name: Validate AUR PKGBUILD and .SRCINFO
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          TAR_FILE="target/dist/summertime-${VER}-linux-x86_64.tar.zst"
+          test -f "$TAR_FILE"
+          TAR_SHA=$(sha256sum "$TAR_FILE" | awk '{print $1}')
+
+          bash -n packaging/linux/PKGBUILD
+          bash -n packaging/linux/aur-bin/PKGBUILD
+
+          python3 - "$VER" "$TAR_SHA" "$TAR_FILE" <<'PY'
+          import pathlib, re, subprocess, sys
+
+          ver, sha, tar_file = sys.argv[1], sys.argv[2], sys.argv[3]
+          pkgbuild = pathlib.Path("packaging/linux/aur-bin/PKGBUILD").read_text(encoding="utf-8")
+          srcinfo = pathlib.Path("packaging/linux/aur-bin/.SRCINFO").read_text(encoding="utf-8")
+
+          for needle in [
+              "pkgname=summertime-bin",
+              "arch=('x86_64')",
+              "provides=('summertime')",
+              "conflicts=('summertime')",
+              "summertime-$pkgver-linux-x86_64.tar.zst",
+              "THIRD-PARTY-LICENSES.txt",
+              "/usr/lib/vst3",
+              "/usr/lib/clap",
+          ]:
+              if needle not in pkgbuild:
+                  sys.exit(f"missing in aur-bin/PKGBUILD: {needle}")
+
+          for needle in [
+              "pkgbase = summertime-bin",
+              "\tarch = x86_64",
+              "\tprovides = summertime",
+              "\tconflicts = summertime",
+              "-linux-x86_64.tar.zst::https://github.com/thesmiletapes/summertime/releases/download/",
+              "pkgname = summertime-bin",
+          ]:
+              if needle not in srcinfo:
+                  sys.exit(f"missing in aur-bin/.SRCINFO: {needle}")
+
+          if not re.search(r"^\tsha256sums = [0-9a-f]{64}$", srcinfo, re.M):
+              sys.exit("invalid sha256sums line in aur-bin/.SRCINFO")
+
+          listing = subprocess.check_output(["tar", "--zstd", "-tf", tar_file], text=True).splitlines()
+          prefix = f"summertime-{ver}-linux-x86_64/"
+          for expected in [
+              f"{prefix}summertime.vst3/",
+              f"{prefix}summertime.clap",
+              f"{prefix}LICENSE",
+              f"{prefix}THIRD-PARTY-LICENSES.txt",
+          ]:
+              if expected not in listing:
+                  sys.exit(f"missing {expected} in {tar_file}")
+
+          print(f"validated aur-bin PKGBUILD/.SRCINFO against {tar_file} (sha256={sha})")
+          PY
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -456,15 +585,84 @@ jobs:
               -e "s/^sha256sums=.*/sha256sums=('${SRC_SHA}')/" \
               packaging/linux/PKGBUILD > dist/PKGBUILD
 
-          (cd dist && rm -f SHA256SUMS.txt && sha256sum * | sort -k2 > SHA256SUMS.txt)
+          (cd dist && rm -f SHA256SUMS.txt && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+
+      - name: Generate package manager manifests
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          TAG="${{ needs.preflight.outputs.tag }}"
+          python3 - "$VER" "$TAG" <<'PY'
+          import pathlib, re, sys
+
+          ver, tag = sys.argv[1], sys.argv[2]
+          dist = pathlib.Path("dist")
+
+          sums = {}
+          for line in (dist / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+              m = re.match(r"^([0-9a-fA-F]{64})\s+\*?(.+)$", line.strip())
+              if m:
+                  sums[m.group(2)] = m.group(1).lower()
+
+          win_exe = f"summertime-{ver}-windows-x64-setup.exe"
+          linux_tar = f"summertime-{ver}-linux-x86_64.tar.zst"
+          mac_pkg = f"summertime-{ver}-macos-universal.pkg"
+          for name in (win_exe, linux_tar, mac_pkg):
+              if name not in sums:
+                  sys.exit(f"missing {name} in dist/SHA256SUMS.txt")
+
+          win_sha = sums[win_exe].upper()
+          linux_sha = sums[linux_tar]
+          mac_sha = sums[mac_pkg]
+
+          winget_out = dist / "winget"
+          winget_out.mkdir(parents=True, exist_ok=True)
+          win_url = f"https://github.com/thesmiletapes/summertime/releases/download/{tag}/{win_exe}"
+          notes_url = f"https://github.com/thesmiletapes/summertime/releases/tag/{tag}"
+          for src in sorted(pathlib.Path("packaging/windows/winget").glob("*.yaml")):
+              text = src.read_text(encoding="utf-8")
+              text = re.sub(r"^PackageVersion:.*$", f"PackageVersion: {ver}", text, flags=re.M)
+              text = re.sub(r"^(\s*InstallerUrl:).*$", rf"\1 {win_url}", text, flags=re.M)
+              text = re.sub(r"^(\s*InstallerSha256:).*$", rf"\1 {win_sha}", text, flags=re.M)
+              text = re.sub(r"^(\s*ReleaseNotesUrl:).*$", rf"\1 {notes_url}", text, flags=re.M)
+              (winget_out / src.name).write_text(text, encoding="utf-8")
+
+          aur_out = dist / "aur-bin"
+          aur_out.mkdir(parents=True, exist_ok=True)
+          pkgbuild = pathlib.Path("packaging/linux/aur-bin/PKGBUILD").read_text(encoding="utf-8")
+          pkgbuild = re.sub(r"^pkgver=.*$", f"pkgver={ver}", pkgbuild, flags=re.M)
+          pkgbuild = re.sub(r"^pkgrel=.*$", "pkgrel=1", pkgbuild, flags=re.M)
+          pkgbuild = re.sub(r"^sha256sums=.*$", f"sha256sums=('{linux_sha}')", pkgbuild, flags=re.M)
+          (aur_out / "PKGBUILD").write_text(pkgbuild, encoding="utf-8")
+
+          srcinfo = pathlib.Path("packaging/linux/aur-bin/.SRCINFO").read_text(encoding="utf-8")
+          srcinfo = re.sub(r"^(\tpkgver = ).*$", rf"\g<1>{ver}", srcinfo, flags=re.M)
+          srcinfo = re.sub(r"^(\tpkgrel = ).*$", r"\g<1>1", srcinfo, flags=re.M)
+          srcinfo = re.sub(
+              r"^(\tsource = ).*$",
+              rf"\g<1>{linux_tar}::https://github.com/thesmiletapes/summertime/releases/download/{tag}/{linux_tar}",
+              srcinfo,
+              flags=re.M,
+          )
+          srcinfo = re.sub(r"^(\tsha256sums = ).*$", rf"\g<1>{linux_sha}", srcinfo, flags=re.M)
+          (aur_out / ".SRCINFO").write_text(srcinfo, encoding="utf-8")
+
+          hb_out = dist / "homebrew"
+          hb_out.mkdir(parents=True, exist_ok=True)
+          cask = pathlib.Path("packaging/macos/Casks/summertime.rb").read_text(encoding="utf-8")
+          cask = re.sub(r'^  version ".*"$', f'  version "{ver}"', cask, flags=re.M)
+          cask = re.sub(r'^  sha256 ".*"$', f'  sha256 "{mac_sha}"', cask, flags=re.M)
+          (hb_out / "summertime.rb").write_text(cask, encoding="utf-8")
+
+          print(f"generated dist/winget, dist/aur-bin, dist/homebrew for {tag}")
+          PY
 
       - name: Upload combined dry-run release bundle
         uses: actions/upload-artifact@v7
         with:
           name: release-bundle-${{ needs.preflight.outputs.tag }}
           path: |
-            dist/*
+            dist/**
             release-notes.md
 
       - name: Publish GitHub Release
@@ -474,6 +672,155 @@ jobs:
           body_path: release-notes.md
           append_body: true
           generate_release_notes: true
-          files: dist/*
+          files: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.pkg
+            dist/*.tar.*
+            dist/*.deb
+            dist/PKGBUILD
+            dist/SHA256SUMS.txt
+            dist/winget/*.yaml
+            dist/homebrew/*.rb
           draft: false
           prerelease: ${{ contains(needs.preflight.outputs.tag, '-') }}
+
+  publish-winget:
+    name: Publish to winget-pkgs
+    needs: [preflight, release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(needs.preflight.outputs.tag, '-')
+    runs-on: windows-latest
+    steps:
+      - name: Check winget token
+        id: auth
+        env:
+          TOKEN: ${{ secrets.WINGET_PKGS_TOKEN }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TOKEN)) {
+            Write-Host "WINGET_PKGS_TOKEN is not configured; skipping winget-pkgs PR."
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Download release bundle
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-bundle-${{ needs.preflight.outputs.tag }}
+          path: .
+
+      - name: Submit PR to microsoft/winget-pkgs
+        if: steps.auth.outputs.enabled == 'true'
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_PKGS_TOKEN }}
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.preflight.outputs.version }}"
+          if (-not (Test-Path "dist\winget")) { throw "Missing dist\winget directory" }
+          Invoke-WebRequest -Uri "https://aka.ms/wingetcreate/latest" -OutFile "wingetcreate.exe"
+          .\wingetcreate.exe submit "dist\winget" --prtitle "New version: thesmiletapes.summertime version $ver" --no-open
+
+  publish-aur:
+    name: Publish to AUR (summertime-bin)
+    needs: [preflight, release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(needs.preflight.outputs.tag, '-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check AUR SSH key
+        id: auth
+        env:
+          AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_KEY" ]; then
+            echo "AUR_SSH_PRIVATE_KEY is not configured; skipping AUR publish."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download release bundle
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-bundle-${{ needs.preflight.outputs.tag }}
+          path: .
+
+      - name: Push summertime-bin to AUR
+        if: steps.auth.outputs.enabled == 'true'
+        env:
+          AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          test -f dist/aur-bin/PKGBUILD
+          test -f dist/aur-bin/.SRCINFO
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          KEY_FILE="$(mktemp ~/.ssh/aur_key_XXXXXX)"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$AUR_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts
+
+          export GIT_SSH_COMMAND="ssh -i ${KEY_FILE} -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/summertime-bin.git aur-repo
+          cp dist/aur-bin/PKGBUILD dist/aur-bin/.SRCINFO aur-repo/
+          cd aur-repo
+          git config user.name "thesmiletapes-ci"
+          git config user.email "ci@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add PKGBUILD .SRCINFO
+            git commit -m "chore: update summertime-bin to ${VER}"
+            git push origin HEAD:master
+          else
+            echo "AUR repo already up to date for ${VER}"
+          fi
+
+  publish-homebrew:
+    name: Publish to Homebrew Tap
+    needs: [preflight, release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(needs.preflight.outputs.tag, '-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Homebrew Tap token
+        id: auth
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN is not configured; skipping Homebrew tap publish."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download release bundle
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-bundle-${{ needs.preflight.outputs.tag }}
+          path: .
+
+      - name: Push Cask to thesmiletapes/homebrew-tap
+        if: steps.auth.outputs.enabled == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          VER="${{ needs.preflight.outputs.version }}"
+          test -f dist/homebrew/summertime.rb
+
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/thesmiletapes/homebrew-tap.git" homebrew-tap
+          mkdir -p homebrew-tap/Casks
+          cp dist/homebrew/summertime.rb homebrew-tap/Casks/summertime.rb
+          cd homebrew-tap
+          git config user.name "thesmiletapes-ci"
+          git config user.email "ci@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add Casks/summertime.rb
+            git commit -m "summertime ${VER}"
+            git push
+          else
+            echo "Homebrew tap already up to date for ${VER}"
+          fi

@@ -86,15 +86,41 @@ jobs:
           const assets = Array.isArray(release.assets) ? release.assets : [];
           const findAsset = (pred) => assets.find((a) => pred(a.name));
 
-          const assetMap = {
-            "win-exe": findAsset((n) => n.endsWith("-windows-x64-setup.exe"))?.browser_download_url,
-            "win-zip": findAsset((n) => n.endsWith("-windows-x64.zip"))?.browser_download_url,
-            "mac-pkg": findAsset((n) => n.endsWith("-macos-universal.pkg"))?.browser_download_url,
-            "mac-zip": findAsset((n) => n.endsWith("-macos-universal.zip"))?.browser_download_url,
-            "linux-tar": findAsset((n) => /-linux-x86_64\.tar\.(zst|gz)$/.test(n))?.browser_download_url,
-            "linux-deb": findAsset((n) => n.endsWith("_amd64.deb"))?.browser_download_url,
-            "linux-pkgbuild": findAsset((n) => n === "PKGBUILD")?.browser_download_url,
+          const assetObjMap = {
+            "win-exe": findAsset((n) => n.endsWith("-windows-x64-setup.exe")),
+            "win-zip": findAsset((n) => n.endsWith("-windows-x64.zip")),
+            "mac-pkg": findAsset((n) => n.endsWith("-macos-universal.pkg")),
+            "mac-zip": findAsset((n) => n.endsWith("-macos-universal.zip")),
+            "linux-tar": findAsset((n) => /-linux-x86_64\.tar\.(zst|gz)$/.test(n)),
+            "linux-deb": findAsset((n) => n.endsWith("_amd64.deb")),
+            "linux-pkgbuild": findAsset((n) => n === "PKGBUILD"),
           };
+
+          const fileShaMap = {};
+          const shaAsset = findAsset((n) => n === "SHA256SUMS.txt");
+          if (shaAsset?.browser_download_url) {
+            const shaRes = await fetch(shaAsset.browser_download_url, {
+              headers: { "User-Agent": "summertime-pages-deploy" },
+            });
+            if (shaRes.ok) {
+              const shaText = await shaRes.text();
+              for (const line of shaText.split(/\r?\n/)) {
+                const m = line.trim().match(/^([a-fA-F0-9]{64})\s+\*?(.+)$/);
+                if (m) {
+                  fileShaMap[m[2].trim()] = m[1].toLowerCase();
+                }
+              }
+            } else {
+              console.log(`Skipping SHA256 injection (${shaRes.status} from ${shaAsset.browser_download_url})`);
+            }
+          }
+
+          const shaByKey = {};
+          for (const [key, asset] of Object.entries(assetObjMap)) {
+            if (asset?.name && fileShaMap[asset.name]) {
+              shaByKey[key] = fileShaMap[asset.name];
+            }
+          }
 
           const escapeHtml = (s) => s
             .replaceAll("&", "&amp;")
@@ -113,14 +139,26 @@ jobs:
             `$1${escapeHtml(release.html_url)}$2`,
           );
 
-          for (const [key, url] of Object.entries(assetMap)) {
+          for (const [key, asset] of Object.entries(assetObjMap)) {
+            const url = asset?.browser_download_url;
             if (!url) continue;
             const re = new RegExp(`(<a[^>]*data-asset="${key}"[^>]*\\bhref=")[^"]*(")`, "g");
             html = html.replaceAll(re, `$1${escapeHtml(url)}$2`);
           }
 
+          html = html.replaceAll(
+            /(<([a-zA-Z0-9-]+)\b[^>]*\bdata-sha256="([^"]+)"[^>]*>)([^<]*)(<\/\2>)/g,
+            (full, openTag, _tag, key, _inner, closeTag) => {
+              const hash = shaByKey[key] ?? fileShaMap[key];
+              if (!hash) return full;
+              return `${openTag}${escapeHtml(hash)}${closeTag}`;
+            },
+          );
+
           fs.writeFileSync("site/index.html", html, "utf8");
-          console.log(`Injected release metadata for ${release.tag_name} (${assets.length} assets)`);
+          console.log(
+            `Injected release metadata for ${release.tag_name} (${assets.length} assets, ${Object.keys(fileShaMap).length} sha256 entries)`,
+          );
           JS
 
       - name: Setup Pages
