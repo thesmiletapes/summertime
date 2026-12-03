@@ -20,6 +20,7 @@
           <li><a href="#chain">Цепочка</a></li>
           <li><a href="#presets">Пресеты</a></li>
           <li><a href="#install">Установка</a></li>
+          <li><a href="#support">Поддержка</a></li>
           <li><a href="https://github.com/thesmiletapes/summertime" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         </ul>
       </nav>
@@ -577,6 +578,135 @@
               <a class="btn-secondary" data-release-link="tag" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer">Открыть заметки к релизу</a>
             </div>
             <p class="install-note">Актуальный релиз <span data-release-version>v0.3.0</span> для Windows, macOS и Linux в форматах VST3 и CLAP.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="support">
+      <div class="container">
+        <div class="section-head">
+          <h2>Совместимость и поддержка</h2>
+          <p>Матрица сборок, команды пакетных менеджеров, контрольные суммы SHA256 и частые вопросы по работе в DAW.</p>
+        </div>
+
+        <div class="spec-table-wrap">
+          <table class="spec-table support-table">
+            <thead>
+              <tr>
+                <th scope="col">Система</th>
+                <th scope="col">Форматы</th>
+                <th scope="col">Установщики</th>
+                <th scope="col">Пакетный менеджер</th>
+                <th scope="col">SHA256</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="support-os" data-label="Система">Windows 11 x64</td>
+                <td class="support-formats" data-label="Форматы">VST3, CLAP</td>
+                <td class="support-installers" data-label="Установщики"><span class="path-code">.exe</span> / <span class="path-code">.zip</span></td>
+                <td data-label="Пакетный менеджер">
+                  <div class="cmd-box">
+                    <code class="cmd-code">winget install thesmiletapes.summertime</code>
+                    <button type="button" class="cmd-copy-btn" data-copy="winget install thesmiletapes.summertime" aria-label="Скопировать команду winget">Копировать</button>
+                  </div>
+                </td>
+                <td data-label="SHA256">
+                  <ul class="sha-list">
+                    <li><span class="sha-kind">.exe</span> <span class="sha-code" data-sha256="win-exe">см. SHA256SUMS.txt в релизе</span></li>
+                    <li><span class="sha-kind">.zip</span> <span class="sha-code" data-sha256="win-zip">см. SHA256SUMS.txt в релизе</span></li>
+                  </ul>
+                </td>
+              </tr>
+              <tr>
+                <td class="support-os" data-label="Система">macOS Universal</td>
+                <td class="support-formats" data-label="Форматы">VST3, CLAP</td>
+                <td class="support-installers" data-label="Установщики"><span class="path-code">.pkg</span> / <span class="path-code">.zip</span></td>
+                <td data-label="Пакетный менеджер">
+                  <div class="cmd-box">
+                    <code class="cmd-code">brew install --cask thesmiletapes/tap/summertime</code>
+                    <button type="button" class="cmd-copy-btn" data-copy="brew install --cask thesmiletapes/tap/summertime" aria-label="Скопировать команду Homebrew">Копировать</button>
+                  </div>
+                </td>
+                <td data-label="SHA256">
+                  <ul class="sha-list">
+                    <li><span class="sha-kind">.pkg</span> <span class="sha-code" data-sha256="mac-pkg">см. SHA256SUMS.txt в релизе</span></li>
+                    <li><span class="sha-kind">.zip</span> <span class="sha-code" data-sha256="mac-zip">см. SHA256SUMS.txt в релизе</span></li>
+                  </ul>
+                </td>
+              </tr>
+              <tr>
+                <td class="support-os" data-label="Система">Linux x64</td>
+                <td class="support-formats" data-label="Форматы">VST3, CLAP</td>
+                <td class="support-installers" data-label="Установщики"><span class="path-code">.tar.zst</span> / <span class="path-code">.deb</span> / <span class="path-code">PKGBUILD</span></td>
+                <td data-label="Пакетный менеджер">
+                  <div class="cmd-box">
+                    <code class="cmd-code">yay -S summertime-bin</code>
+                    <button type="button" class="cmd-copy-btn" data-copy="yay -S summertime-bin" aria-label="Скопировать команду AUR">Копировать</button>
+                  </div>
+                </td>
+                <td data-label="SHA256">
+                  <ul class="sha-list">
+                    <li><span class="sha-kind">.tar.zst</span> <span class="sha-code" data-sha256="linux-tar">см. SHA256SUMS.txt в релизе</span></li>
+                    <li><span class="sha-kind">.deb</span> <span class="sha-code" data-sha256="linux-deb">см. SHA256SUMS.txt в релизе</span></li>
+                  </ul>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="support-checksum-note">
+          Полный список контрольных сумм доступен в файле <span class="path-code">SHA256SUMS.txt</span> на <a class="support-inline-link" data-release-link="tag" href="https://github.com/thesmiletapes/summertime/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer">странице релиза <span data-release-version>v0.3.0</span></a>.
+        </p>
+
+        <div class="faq-block">
+          <h3 class="faq-heading">Частые вопросы по DAW и обновлениям</h3>
+          <div class="faq-list">
+            <details class="faq-item">
+              <summary class="faq-q">FL Studio 2026: падает плавность интерфейса или сбивается масштаб</summary>
+              <div class="faq-a">
+                <p>Откройте настройки обертки плагина (Wrapper Settings) и отключите опцию <span class="path-code">DPI aware</span>. Режим <span class="path-code">Bridged</span> включайте только для диагностики. Хостовый <span class="path-code">bypass</span> управляется кнопкой слота микшера FL Studio.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-q">macOS Gatekeeper: система не дает загрузить плагин после копирования</summary>
+              <div class="faq-a">
+                <p>Universal-бандлы подписаны ad-hoc (<span class="path-code">codesign -s -</span>). Если macOS блокирует плагин после распаковки <span class="path-code">.zip</span>, снимите карантин в терминале и обновите список плагинов в DAW:</p>
+                <div class="cmd-box faq-cmd-box">
+                  <code class="cmd-code">xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3 ~/Library/Audio/Plug-Ins/CLAP/summertime.clap</code>
+                  <button type="button" class="cmd-copy-btn" data-copy="xattr -cr ~/Library/Audio/Plug-Ins/VST3/summertime.vst3 ~/Library/Audio/Plug-Ins/CLAP/summertime.clap" aria-label="Скопировать команду xattr">Копировать</button>
+                </div>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-q">Logic Pro и GarageBand: поддерживается ли формат AUv2</summary>
+              <div class="faq-a">
+                <p>Сейчас релиз включает только форматы <span class="path-code">VST3</span> и <span class="path-code">CLAP</span>. Нативный формат Audio Unit (<span class="path-code">AUv2</span>, <span class="path-code">.component</span>) для Logic Pro и GarageBand пока не включен в сборку.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-q">Linux: куда ставятся плагины из архива и пакетов</summary>
+              <div class="faq-a">
+                <p>Архив <span class="path-code">.tar.zst</span> со скриптом <span class="path-code">./install.sh</span> устанавливает бандлы в пользовательские каталоги <span class="path-code">~/.vst3/</span> и <span class="path-code">~/.clap/</span> без прав root. Пакеты <span class="path-code">.deb</span> и <span class="path-code">PKGBUILD</span> (<span class="path-code">yay -S summertime-bin</span>) ставят плагин системно в <span class="path-code">/usr/lib/vst3/</span> и <span class="path-code">/usr/lib/clap/</span>.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-q">Обновление плагина: сохраняются ли пользовательские пресеты</summary>
+              <div class="faq-a">
+                <p>Да. Ваши <span class="path-code">.json</span> пресеты хранятся отдельно от бинарных файлов плагина и не удаляются при обновлении или удалении через установщик:</p>
+                <ul class="faq-paths">
+                  <li>Windows: <span class="path-code">%APPDATA%\thesmiletapes\summertime\presets\</span></li>
+                  <li>macOS: <span class="path-code">~/Library/Application Support/thesmiletapes/summertime/presets/</span></li>
+                  <li>Linux: <span class="path-code">~/.config/thesmiletapes/summertime/presets/</span></li>
+                </ul>
+              </div>
+            </details>
           </div>
         </div>
       </div>

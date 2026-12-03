@@ -2126,6 +2126,50 @@
     syncDemoVideoMotion();
   });
 
+  document.querySelectorAll(".cmd-copy-btn[data-copy]").forEach((btn) => {
+    let resetTimer = null;
+    const defaultLabel = btn.textContent || "Копировать";
+    btn.addEventListener("click", async () => {
+      const text = btn.dataset.copy || "";
+      if (!text) return;
+      let copied = false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied) {
+        const tmp = document.createElement("textarea");
+        tmp.value = text;
+        tmp.setAttribute("readonly", "");
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.appendChild(tmp);
+        tmp.select();
+        try {
+          copied = document.execCommand("copy");
+        } catch {
+          copied = false;
+        }
+        document.body.removeChild(tmp);
+      }
+      if (!copied) return;
+      if (resetTimer) {
+        clearTimeout(resetTimer);
+      }
+      btn.classList.add("is-copied");
+      btn.textContent = "Скопировано";
+      resetTimer = setTimeout(() => {
+        btn.classList.remove("is-copied");
+        btn.textContent = defaultLabel;
+        resetTimer = null;
+      }, 1800);
+    });
+  });
+
   buildPresetMenu();
   syncModeButtons();
   syncModuleBypassUI();
