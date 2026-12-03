@@ -115,7 +115,7 @@ Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`c
 
 Поддерживается системная установка (`/usr/lib/vst3/`, `/usr/lib/clap/`) и пользовательская (`~/.vst3/`, `~/.clap/`) через пакеты и скрипты из `packaging/linux/`:
 
-- **Arch Linux / CachyOS:** бинарный пакет `yay -S summertime-bin` (`packaging/linux/aur-bin/PKGBUILD`) или сборка из исходников через `packaging/linux/PKGBUILD` (`makepkg -si`).
+- **Arch Linux / CachyOS:** бинарный пакет из релиза (`curl -fsSLO https://github.com/thesmiletapes/summertime/releases/latest/download/PKGBUILD-bin && makepkg -p PKGBUILD-bin -si`, шаблон в `packaging/linux/aur-bin/PKGBUILD`; публикация в AUR отложена из-за закрытия регистрации) или сборка из исходников через `packaging/linux/PKGBUILD` (`makepkg -si`).
 - **Ubuntu / Debian:** сборка `.deb` через `packaging/linux/build-deb.sh` и установка через `sudo dpkg -i summertime_*_amd64.deb`.
 - **Универсальный архив (`.tar.zst` / `.tar.gz`):** сборка через `packaging/linux/build-tar.sh`; после распаковки запустите `./install.sh` (ставит в `~/.vst3/` и `~/.clap/` без `sudo`) или `./install.sh --uninstall` для удаления.
 
