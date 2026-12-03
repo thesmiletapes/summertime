@@ -59,6 +59,7 @@
 - **Управление параметрами:** `drag`, `shift`/`ctrl` для точной подстройки, `double-click` для сброса, колесико мыши и клик по точкам `mode`.
 - **Байпас модулей:** клик по названию любого модуля мягко отключает или включает его без щелчков.
 - **Undo / Redo:** `Ctrl+Z` для отмены и `Ctrl+Shift+Z` / `Ctrl+Y` для повтора жестов внутри редактора (до 64 шагов), плюс атомарный откат пресетов в DAW.
+- **Проверка обновлений:** клик по названию `summertime` в шапке открывает подтверждение ручной проверки новой версии (без фоновых запросов в сеть), скачивает инсталлятор ОС с проверкой `SHA256` и запускает мастер установки (на Linux открывает страницу релиза).
 
 <div align="center">
   <img src="docs/public/demo_lifecycle.gif" alt="Демонстрация интерфейса summertime и процедурных анимаций модулей" width="680" />
@@ -89,6 +90,7 @@
 
 Плагин поддерживает раскладки `2 -> 2` (Stereo), `1 -> 2` (Mono-to-Stereo) и `1 -> 1` (True Mono):
 
+- **Пакетный менеджер (`winget`):** `winget install thesmiletapes.summertime` (манифесты: `packaging/windows/winget/`).
 - **Инсталлятор (`.exe`):** запустите `summertime-*-windows-x64-setup.exe` и выберите компоненты (`VST3` и/или `CLAP`). Мастер ставит бандлы в `C:\Program Files\Common Files\VST3` и `C:\Program Files\Common Files\CLAP`, перед записью проверяет запущенные DAW и создает папку пресетов `%APPDATA%\thesmiletapes\summertime\presets\` без удаления пресетов при деинсталляции. Сценарий Inno Setup: `packaging/windows/summertime.iss`.
 - **Ручная установка из `.zip`:** скопируйте `summertime.vst3` в `C:\Program Files\Common Files\VST3` и `summertime.clap` в `C:\Program Files\Common Files\CLAP`.
 
@@ -98,6 +100,7 @@
 
 Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`codesign -s -`):
 
+- **Homebrew Cask:** `brew install --cask thesmiletapes/tap/summertime` (формула: `packaging/macos/Casks/summertime.rb`).
 - **Инсталлятор (`.pkg`):** запустите `summertime-*-macos-universal.pkg` и выберите форматы (`VST3` в `/Library/Audio/Plug-Ins/VST3/`, `CLAP` в `/Library/Audio/Plug-Ins/CLAP/`). Скрипт сборки: `packaging/macos/build_pkg.sh`.
 - **Ручная установка из `.zip`:** скопируйте `summertime.vst3` в `~/Library/Audio/Plug-Ins/VST3/` и `summertime.clap` в `~/Library/Audio/Plug-Ins/CLAP/`, затем снимите карантин в терминале:
 
@@ -112,7 +115,7 @@ Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`c
 
 Поддерживается системная установка (`/usr/lib/vst3/`, `/usr/lib/clap/`) и пользовательская (`~/.vst3/`, `~/.clap/`) через пакеты и скрипты из `packaging/linux/`:
 
-- **Arch Linux / CachyOS:** сборка и установка через `packaging/linux/PKGBUILD` (`makepkg -si`).
+- **Arch Linux / CachyOS:** бинарный пакет `yay -S summertime-bin` (`packaging/linux/aur-bin/PKGBUILD`) или сборка из исходников через `packaging/linux/PKGBUILD` (`makepkg -si`).
 - **Ubuntu / Debian:** сборка `.deb` через `packaging/linux/build-deb.sh` и установка через `sudo dpkg -i summertime_*_amd64.deb`.
 - **Универсальный архив (`.tar.zst` / `.tar.gz`):** сборка через `packaging/linux/build-tar.sh`; после распаковки запустите `./install.sh` (ставит в `~/.vst3/` и `~/.clap/` без `sudo`) или `./install.sh --uninstall` для удаления.
 
@@ -126,6 +129,8 @@ Universal-бандлы (`arm64` + `x86_64`) имеют ad-hoc подпись (`c
   - Хостовый `bypass` управляется через кнопку слота микшера FL Studio (в UI отдельная кнопка отсутствует); смена пресетов поддерживает атомарный откат через `Ctrl+Z`.
 - **Ableton Live (Windows):**
   - На HiDPI-мониторах при необходимости включите *Auto-Scale Plugin Window* в контекстном меню плагина.
+- **Logic Pro и GarageBand (macOS):**
+  - Релиз поставляется в форматах `VST3` и `CLAP`; формат Audio Unit (`AUv2`, `.component`) в сборку не включен (решение и критерии возврата зафиксированы в [ADR-001-AUV2-WRAPPER.md](docs/ADR-001-AUV2-WRAPPER.md)).
 
 ## АВТОРЫ И УЧАСТНИКИ
 
